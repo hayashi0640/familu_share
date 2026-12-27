@@ -89,7 +89,7 @@ async function copy(value){
  try{await navigator.clipboard.writeText(value);status('コピーしました。家族だけに送ってください。')}
  catch{prompt('長押ししてコピーしてください',value)}
 }
-$('invite').onclick=run(()=>copy(new URL('./index.html?v=2.4#family='+family,location.href).href))
+$('invite').onclick=run(()=>copy(new URL('./index.html?v=2.5#family='+family,location.href).href))
 $('refresh').onclick=run(()=>enter(family))
 
 // One-time response for the host. The shared password and stored verifier stay out of the code.
@@ -269,10 +269,10 @@ function showItems(){
   if(s.metadata.fromCache&&$('shopping').hidden)return
   $('shopping').hidden=false;document.body.classList.add('connected');$('options').hidden=false
   status(s.metadata.hasPendingWrites?'保存中…':s.metadata.fromCache?'通信の復帰待ちです。':'家族リストに接続しました。')
-  items=s.docs.map(d=>({...d.data(),id:d.id}));syncTabs();render()
+  items=s.docs.map(d=>({...d.data(),id:d.id}));syncTabs();render();drawFavorites()
  },e=>{if(v===generation){hideItems();err(e)}})
 }
-function render(){const box=$('items');box.replaceChildren();for(const x of items.filter(x=>!x.tabMeta&&x.list===$('list').value.trim()).sort((a,b)=>Number(a.done)-Number(b.done))){const r=document.createElement('article'),c=document.createElement('input');c.type='checkbox';c.checked=x.done;c.onchange=run(()=>updateDoc(doc(sub('items'),x.id),{done:c.checked,actor:auth.currentUser.uid,updated:serverTimestamp()}));const t=document.createElement('span');t.textContent=x.title+' '+x.qty+' '+x.category+' '+x.note;if(x.done)t.style.textDecoration='line-through';const b=document.createElement('button');b.textContent='削除';b.onclick=run(async()=>{if(confirm('削除しますか？'))await deleteDoc(doc(sub('items'),x.id))});r.append(c,t,b);box.append(r)}}
+function render(){const box=$('items');box.replaceChildren();for(const x of items.filter(x=>!x.tabMeta&&!x.favMeta&&x.list===$('list').value.trim()).sort((a,b)=>Number(a.done)-Number(b.done))){const r=document.createElement('article'),c=document.createElement('input');c.type='checkbox';c.checked=x.done;c.onchange=run(()=>updateDoc(doc(sub('items'),x.id),{done:c.checked,actor:auth.currentUser.uid,updated:serverTimestamp()}));const t=document.createElement('span');t.textContent=x.title+' '+x.qty+' '+x.category+' '+x.note;if(x.done)t.style.textDecoration='line-through';const b=document.createElement('button');b.textContent='削除';b.onclick=run(async()=>{if(confirm('削除しますか？'))await deleteDoc(doc(sub('items'),x.id))});r.append(c,t,b);box.append(r)}}
 $('list').oninput=render;
 $('add').onclick=run(async()=>{const title=$('item').value.trim();if(!title)return;await addDoc(sub('items'),{title,qty:$('qty').value,category:$('category').value,note:$('note').value,list:$('list').value.trim(),done:false,actor:auth.currentUser.uid,updated:serverTimestamp()});$('item').value='';$('note').value=''});
 
@@ -312,7 +312,7 @@ let tabNames=[],tabFamily='';
 function syncTabs(){
  const meta=items.find(x=>x.id===metaId&&x.tabMeta===true);
  const names=meta&&Array.isArray(meta.tabs)?meta.tabs:['スーパー','Amazonセール'];
- tabNames=[...new Set([...names,...items.filter(x=>!x.tabMeta).map(x=>x.list)].filter(x=>typeof x==='string'&&x.trim()))];
+ tabNames=[...new Set([...names,...items.filter(x=>!x.tabMeta&&!x.favMeta).map(x=>x.list)].filter(x=>typeof x==='string'&&x.trim()))];
  if(!tabNames.length)tabNames=['スーパー'];
  if(tabFamily!==family){tabFamily=family;$('list').value=localStorage.getItem('tab:'+family)||tabNames[0]}
  if(!tabNames.includes($('list').value))$('list').value=tabNames[0];
@@ -324,7 +324,7 @@ function drawTabs(){
 }
 async function changeTabs(names,oldName=null,newName=null){
  const root=base(),uid=auth.currentUser.uid;
- const affected=oldName?items.filter(x=>!x.tabMeta&&x.list===oldName):[];
+ const affected=oldName?items.filter(x=>!x.tabMeta&&!x.favMeta&&x.list===oldName):[];
  if(affected.length>498)throw Error('商品が多すぎるため変更できません。');
  const batch=writeBatch(db);
  batch.set(doc(root,'items',metaId),{tabMeta:true,tabs:names,actor:uid,updated:serverTimestamp()});
@@ -334,6 +334,19 @@ async function changeTabs(names,oldName=null,newName=null){
 $('options').onclick=()=>{const open=document.body.classList.toggle('settings');$('options').textContent=open?'✕':'⚙';window.scrollTo(0,0)};
 $('newtab').onclick=run(async()=>{const n=prompt('新しいタブ名')?.trim();if(!n)return;if(tabNames.includes(n))throw Error('同じ名前があります');if(n.length>40)throw Error('40文字以内にしてください');await changeTabs([...tabNames,n]);$('list').value=n;drawTabs();render()});
 $('renametab').onclick=run(async()=>{const old=$('list').value,n=prompt('新しい名前',old)?.trim();if(!n||n===old)return;if(tabNames.includes(n)||n.length>40)throw Error('別の40文字以内の名前にしてください');await changeTabs(tabNames.map(x=>x===old?n:x),old,n);$('list').value=n;drawTabs();render()});
-$('deltab').onclick=run(async()=>{const n=$('list').value;if(tabNames.length<=1)throw Error('最後のタブは削除できません');if(items.some(x=>!x.tabMeta&&x.list===n))throw Error('商品があるタブは削除できません。商品を削除してから操作してください。');if(confirm(n+' を削除しますか？'))await changeTabs(tabNames.filter(x=>x!==n))});
+$('deltab').onclick=run(async()=>{const n=$('list').value;if(tabNames.length<=1)throw Error('最後のタブは削除できません');if(items.some(x=>!x.tabMeta&&!x.favMeta&&x.list===n))throw Error('商品があるタブは削除できません。商品を削除してから操作してください。');if(confirm(n+' を削除しますか？'))await changeTabs(tabNames.filter(x=>x!==n))});
 for(const [id,delta] of [['lefttab',-1],['righttab',1]])$(id).onclick=run(async()=>{const a=[...tabNames],i=a.indexOf($('list').value),k=i+delta;if(k<0||k>=a.length)return;[a[i],a[k]]=[a[k],a[i]];await changeTabs(a)});
 for(const [id,delta] of [['minus',-1],['plus',1]])$(id).onclick=()=>{const q=$('qty'),m=q.value.match(/^(\d+)(.*)$/);q.value=Math.max(1,(m?Number(m[1]):0)+delta)+(m?m[2]:'個')};
+
+const favId='__family_share_favorites_v25';
+function favorites(){const d=items.find(x=>x.id===favId&&x.favMeta===true);return Array.isArray(d?.favorites)?d.favorites:[]}
+async function editFavorites(fn){
+ const ref=doc(base(),'items',favId),uid=auth.currentUser.uid;
+ await runTransaction(db,async tx=>{const snap=await tx.get(ref),a=snap.data()?.favorites||[];const next=fn(a);if(next.length>200)throw Error('お気に入りは200件までです');tx.set(ref,{favMeta:true,favorites:next,actor:uid,updated:serverTimestamp()})});
+}
+function drawFavorites(){
+ const box=$('favrows');box.replaceChildren();const a=favorites();
+ if(!a.length)box.textContent='お気に入りはまだありません。';
+ for(const x of a){const row=document.createElement('article'),t=document.createElement('span');t.textContent=x.title+' '+x.qty;row.append(t,button('追加',async()=>{await addDoc(sub('items'),{title:x.title,qty:x.qty,category:x.category,note:x.note,list:$('list').value,done:false,actor:auth.currentUser.uid,updated:serverTimestamp()});status('買い物リストに追加しました。')}),button('編集',async()=>{const title=prompt('商品名',x.title)?.trim();if(!title)return;const qty=prompt('数量・単位',x.qty);if(qty===null)return;const category=prompt('分類',x.category);if(category===null)return;const note=prompt('メモ',x.note);if(note===null)return;await editFavorites(a=>a.map(y=>y.id===x.id?{...y,title:title.slice(0,100),qty:qty.slice(0,60),category:category.slice(0,40),note:note.slice(0,200)}:y))}),...[-1,1].map(delta=>button(delta<0?'↑':'↓',()=>editFavorites(a=>{const b=[...a],i=b.findIndex(y=>y.id===x.id),k=i+delta;if(i>=0&&k>=0&&k<b.length)[b[i],b[k]]=[b[k],b[i]];return b}))),button('削除',async()=>{if(confirm(x.title+' をお気に入りから削除しますか？'))await editFavorites(a=>a.filter(y=>y.id!==x.id))}));box.append(row)}
+}
+$('savefav').onclick=run(async()=>{const title=$('item').value.trim();if(!title)throw Error('商品名を入力してください。');const x={id:crypto.randomUUID(),title,qty:$('qty').value.slice(0,60),category:$('category').value,note:$('note').value};await editFavorites(a=>[...a,x]);status('お気に入りに登録しました。')});
