@@ -5,7 +5,7 @@ const auth=getAuth(app),db=getFirestore(app),$=id=>document.getElementById(id);
 let family='',stop=[],items=[];
 
 let generation=0, itemStop=null
-const status=t=>$('status').textContent=t
+const status=t=>{$('status').textContent=t;$('status').hidden=t==='家族リストに接続しました。'||t==='保存中…';$('loading').hidden=!/中…$|確認しています…$/.test(t)||document.body.classList.contains('connected');if(/しました。$/.test(t)&&!$('status').hidden)toast(t)}
 function message(e){
  return ({
  'permission-denied':'読み書きが許可されていません。ログイン中のアカウントと家族IDを確認してください。',
@@ -17,7 +17,7 @@ function message(e){
  'auth/network-request-failed':'通信できません。接続を確認してください。'
  })[e.code]||(e.code?'処理に失敗しました（'+e.code+'）':e.message)
 }
-const err=e=>status(message(e))
+const err=e=>{status(message(e));toast(message(e))}
 const run=fn=>async function(){
  const v=generation
  this.disabled=true
@@ -28,7 +28,7 @@ const base=()=>doc(db,'families',family);
 const sub=(name)=>collection(base(),name);
 
 function hideItems(){
- document.body.classList.remove('connected','settings');$('options').hidden=true;resetYT();
+ document.body.classList.remove('connected','settings');$('options').hidden=true;resetYT();purge();delete $('tabs').dataset.names;$('options').innerHTML=svg('gear');$('options').setAttribute('aria-label','オプション');$('navshop').setAttribute('aria-pressed','true');$('navyt').setAttribute('aria-pressed','false');
  itemStop?.();itemStop=null;items=[]
  $('shopping').hidden=true
  $('items').replaceChildren()
@@ -58,7 +58,7 @@ $('host').onclick=run(async()=>{
  const v=generation,ref=doc(db,'families',id)
  const old=await getDocFromServer(ref)
  if(v!==generation)return
- if(old.exists()&&!confirm('現在の家族の共有パスワードを変更しますか？'))return
+ if(old.exists()&&!await agree('現在の家族の共有パスワードを変更しますか？'))return
  await setDoc(ref,{proof:await hash(id+':'+p)},{merge:true})
  if(v===generation)enter(id)
 })
@@ -87,9 +87,9 @@ function button(label,fn){
 }
 async function copy(value){
  try{await navigator.clipboard.writeText(value);status('コピーしました。家族だけに送ってください。')}
- catch{prompt('長押ししてコピーしてください',value)}
+ catch{await ask('長押ししてコピーしてください',value)}
 }
-$('invite').onclick=run(()=>copy(new URL('./index.html?v=2.16#family='+family,location.href).href))
+$('invite').onclick=run(()=>copy(new URL('./index.html?v=2.17#family='+family,location.href).href))
 $('refresh').onclick=run(()=>enter(family))
 
 // One-time response for the host. The shared password and stored verifier stay out of the code.
@@ -140,7 +140,7 @@ $('verify').onclick=run(async()=>{
   if(v!==generation)return
   const member=doc(root,'members',c.uid),req=doc(root,'requests',c.uid)
   out.replaceChildren(c.name+' さん（番号末尾 '+c.uid.slice(-5)+'）本人から届いたコードだけ承認してください。',button('この家族を承認',async()=>{
-   if(v!==generation||!confirm(c.name+' さんと買い物リストを共有しますか？'))return
+   if(v!==generation||!await agree(c.name+' さんと買い物リストを共有しますか？'))return
    try{
     await runTransaction(db,async tx=>{
      const host=await tx.get(root)
@@ -165,7 +165,7 @@ function requestRow(d,proof){
  const ok=!!proof&&data.proof===proof
  row.textContent=data.name+'（申請番号末尾 '+d.id.slice(-5)+'）'+(ok?'':'共有パスワード不一致')
  const decide=async approve=>{
-  if(!confirm(data.name+' さんの申請を'+(approve?'承認':'拒否')+'しますか？'))return
+  if(!await agree(data.name+' さんの申請を'+(approve?'承認':'拒否')+'しますか？'))return
   await runTransaction(db,async tx=>{
    const latest=await tx.get(d.ref)
    if(!latest.exists()||latest.data().proof!==data.proof||latest.data().name!==data.name)
@@ -211,7 +211,7 @@ function hostView(id){
   members.replaceChildren()
   if(s.empty)members.textContent='まだ登録されていません。'
   s.forEach(d=>members.append(button(d.data().name+' の登録解除',async()=>{
-   if(confirm('登録を解除しますか？'))await deleteDoc(d.ref)
+   if(await agree('登録を解除しますか？'))await deleteDoc(d.ref)
   })))
  },e=>members.textContent=message(e))
  $('lookup').onclick=run(async()=>{
@@ -268,18 +268,119 @@ function showItems(){
   if(v!==generation||!itemStop)return
   if(s.metadata.fromCache&&!document.body.classList.contains('connected'))return
   $('shopping').hidden=document.body.classList.contains('yt');document.body.classList.add('connected');$('options').hidden=false;$('bottomnav').hidden=false
-  status(s.metadata.hasPendingWrites?'保存中…':s.metadata.fromCache?'通信の復帰待ちです。':'家族リストに接続しました。')
+  status(s.metadata.hasPendingWrites?'保存中…':s.metadata.fromCache?'通信の復帰待ちです。':'家族リストに接続しました。');if(pending&&fresh(s))toast('保存しました');pending=s.metadata.hasPendingWrites
   items=s.docs.map(d=>({...d.data(),id:d.id}));syncTabs();render();drawFavorites();drawYT()
  },e=>{if(v===generation){hideItems();err(e)}})
 }
-function render(){const box=$('items');box.replaceChildren();for(const x of items.filter(x=>!x.tabMeta&&!x.favMeta&&!x.ytMeta&&x.list===$('list').value.trim()).sort(compareShopping)){const r=document.createElement('article'),c=document.createElement('input');r.classList.toggle('done',!!x.done);c.type='checkbox';c.checked=x.done;c.onchange=run(()=>updateDoc(doc(sub('items'),x.id),{done:c.checked,actor:auth.currentUser.uid,updated:serverTimestamp()}));const t=document.createElement('span');t.textContent=(x.icon?x.icon+' ':'')+x.title+' '+x.qty+' '+x.category+' '+x.note;if(x.done)t.style.textDecoration='line-through';const b=document.createElement('button');b.innerHTML="<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7\"/></svg>";b.setAttribute('aria-label','削除');b.onclick=run(async()=>{if(confirm('削除しますか？'))await deleteDoc(doc(sub('items'),x.id))});r.append(c,t,b);box.append(r)}}
+const paths={
+bag:'M3 7h18l-1 14H4L3 7m5 2V6a4 4 0 0 1 8 0v3',
+play:'M8 4l13 8-13 8Z',
+gear:'M9 3l.5-1h5l.6 2.5 2 1.2 2.6-.6 2.2 4-1.9 2v2l1.9 2-2.2 4-2.6-.7-2 1.2-.6 2.4h-5L9 19.6l-2.2-1.2-2.5.7-2.2-4 1.9-2v-2l-1.9-2 2.2-4 2.5.6L9 4.5ZM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0',
+close:'M5 5l14 14M19 5 5 19',plus:'M4 12h16M12 4v16',star:'M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1Z',
+leaf:'M4 18Q0 6 21 3q0 21-17 15Zm-2 4L15 10',food:'M4 3v6q3 5 6 0V3M7 3v18M20 3q-6 2-5 11h5m0-11v18',
+home:'M2 11l10-9 10 9M5 9v12h14V9M10 21v-7h4v7',
+box:'M3 7l9-5 9 5v10l-9 5-9-5ZM3 7l9 5 9-5m-9 5v10',
+folder:'M2 5h8l2 3h10v12H2Z',lock:'M5 10h14v11H5Zm3 0V7a4 4 0 0 1 8 0v3m-4 5v2',
+back:'M20 12H4l7-7M4 12l7 7',edit:'M3 21l1-5L17 3l4 4L8 20Zm11-15 4 4',
+shuffle:'M3 6h3c5 0 7 12 12 12h3l-3-3m0 6 3-3M3 18h3l3-3m6-7 3-2h3l-3-3m0 6 3-3',
+queue:'M3 5h18M3 11h8M3 17h8m4-6 7 5-7 5Z',
+user:'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 7 0 0 1 16 0',
+users:'M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M2 21a7 6 0 0 1 14 0M17 5q6 3 0 7m1 4q4 1 4 5',
+key:'M13 14a6 6 0 1 1 2-8l7 0v4h-3v3h-4Z',
+sun:'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1',
+moon:'M20 15A9 9 0 0 1 9 3a9.5 9.5 0 1 0 11 12Z',phone:'M6 2h12v20H6Zm5 17h2',
+refresh:'M21 4v6h-6m6 0a9 9 0 1 0-1 7',tabs:'M2 5h20v14H2ZM9 5v14m6-14v14'}
+function svg(k){return '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[k]+'"/></svg>'}
+function el(tag,cls='',s=''){const e=document.createElement(tag);e.className=cls;e.textContent=s;return e}
+function decorate(b,k,only=false){if(only){b.setAttribute('aria-label',b.textContent);b.textContent=''}b.insertAdjacentHTML('afterbegin',svg(k))}
+for(const [id,k] of Object.entries({options:'gear',navyt:'play',navshop:'bag',openfav:'star',add:'plus',ytback:'back',ytfolder:'folder',ytadd:'plus',ytshuffle:'shuffle',ytfrom:'queue',opentabs:'tabs',ytapikey:'key',ytrefreshmeta:'refresh',invite:'users',refresh:'refresh',login:'user'})){
+ const b=$(id);b.querySelector('svg')?.remove();decorate(b,k)
+}
+document.querySelectorAll('[data-icon]').forEach(b=>decorate(b,b.dataset.icon))
+let toastTimer
+function toast(s){
+ const t=$('toast');(document.querySelector('dialog[open]')||document.body).append(t)
+ t.textContent=s;t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.hidden=true,2400)
+}
+function ask(title,value='',yes=false){
+ return new Promise(resolve=>{
+ const session=generation,d=el('dialog','ask'),f=el('form'),input=el('input'),cancel=el('button','','キャンセル'),ok=el('button','primary',yes?'実行':'決定')
+ f.append(el('h3','',title));input.type=/パスワード|APIキー/.test(title)?'password':'text';input.value=value;input.autocomplete='off'
+ input.setAttribute('aria-label',title);if(!yes)f.append(input);d.setAttribute('aria-label',title)
+ cancel.type='button';cancel.onclick=()=>dismiss(d);f.append(cancel,ok);d.append(f);document.body.append(d)
+ f.onsubmit=e=>{e.preventDefault();dismiss(d,'yes')}
+ d.onclose=()=>{d.remove();resolve(session===generation&&d.returnValue==='yes'?(yes||input.value):null)}
+ d.showModal();if(!yes){input.focus();input.select()}
+ })
+}
+const agree=t=>ask(t,'',true)
+function dismiss(d,value=''){
+ if(reduced()||!d.animate){d.close(value);return}
+ if(d.dataset.closing)return
+ d.dataset.closing='1'
+ d.animate([{opacity:1},{opacity:0,transform:'translateY(5px)'}],{duration:105}).finished.finally(()=>{
+ delete d.dataset.closing
+ if(d.open)d.close(value)
+ })
+}
+function purge(){
+ document.querySelectorAll('dialog[open]').forEach(d=>d.close())
+ $('ytfromrows').replaceChildren();$('ytrows').replaceChildren();$('collection').replaceChildren();$('ytcrumb').textContent='';$('favrows').replaceChildren();$('tabs').replaceChildren()
+ $('toast').hidden=true;previous=null;lastYT=null;lastPath=null;pending=false
+}
+let previous=null,pending=false
+function render(){
+ const list=$('list').value.trim(),a=items.filter(x=>!x.tabMeta&&!x.favMeta&&!x.ytMeta&&x.list===list).sort(compareShopping)
+ const left=a.filter(x=>!x.done).length,n=a.length-left,old=previous?.list===list?previous:null
+ const box=$('items'),m=$('meter')
+ m.max=a.length||1;m.value=n
+ $('remaining').textContent=left?'あと '+left+' 品':n?'買い物完了！':'買い物リスト'
+ $('bought').textContent='購入済み '+n+' / '+a.length
+ $('progress').classList.toggle('complete',!!(old?.left&&!left&&n&&n>old.n))
+ if(old&&JSON.stringify(old.a)===JSON.stringify(a))return
+ previous={list,a,n,left};box.replaceChildren()
+ if(!a.length)box.append(el('p','empty','商品を入力するか、お気に入りから追加できます。'))
+ const before=new Map(old?.a.map(x=>[x.id,x.done]))
+ for(const x of a){
+ const r=el('article','product'+(x.done?' done':'')),c=el('input'),icon=el('span','category'),t=el('div','info')
+ const k=({'食品':'food','日用品':'home','野菜・果物':'leaf'})[x.category]||'box'
+ icon.classList.add(k);if(x.icon)icon.textContent=x.icon;else icon.innerHTML=svg(k)
+ if(old&&!before.has(x.id))r.classList.add('added')
+ if(x.done&&before.get(x.id)===false)r.classList.add('checked')
+ c.type='checkbox';c.checked=x.done;c.setAttribute('aria-label',x.title+' 購入済み')
+ c.onchange=run(()=>updateDoc(doc(sub('items'),x.id),{done:c.checked,actor:auth.currentUser.uid,updated:serverTimestamp()}))
+ t.append(el('strong','',x.title),el('small','',[x.qty,x.category,x.note].filter(Boolean).join(' · ')))
+ r.append(c,icon,t,button('削除',async()=>{if(await agree(x.title+' を削除しますか？'))await deleteDoc(doc(sub('items'),x.id))}))
+ box.append(r)
+ }
+}
+function drawTabs(){
+ syncManageTab()
+ const tabs=$('tabs')
+ if(JSON.stringify(tabNames)!==tabs.dataset.names){
+ tabs.dataset.names=JSON.stringify(tabNames)
+ tabs.replaceChildren(...tabNames.map(n=>button(n,async()=>{$('list').value=n;drawTabs();render()})),el('i'))
+ }
+ localStorage.setItem('tab:'+family,$('list').value)
+ for(const b of tabs.querySelectorAll('button'))b.setAttribute('aria-pressed',b.classList.toggle('active',b.textContent===$('list').value))
+ align()
+}
+function align(){
+ const t=$('tabs'),b=t.querySelector('.active')
+ if(!b?.offsetWidth)return
+ t.lastChild.style.cssText='width:'+b.offsetWidth+'px;transform:translateX('+b.offsetLeft+'px)'
+ if(b.offsetLeft<t.scrollLeft||b.offsetLeft+b.offsetWidth>t.scrollLeft+t.clientWidth)t.scrollLeft=b.offsetLeft-12
+}
+new ResizeObserver(align).observe($('tabs'))
+$('item').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)$('add').click()}
+
 $('list').oninput=render;
-$('add').onclick=run(async()=>{const title=$('item').value.trim();if(!title)return;await addDoc(sub('items'),{title,qty:$('qty').value,category:$('category').value,note:$('note').value,list:$('list').value.trim(),done:false,actor:auth.currentUser.uid,updated:serverTimestamp()});$('item').value='';$('note').value=''});
+$('add').onclick=run(async()=>{const title=$('item').value.trim();if(!title){$('item').focus();return}await addDoc(sub('items'),{title,qty:$('qty').value,category:$('category').value,note:$('note').value,list:$('list').value.trim(),done:false,actor:auth.currentUser.uid,updated:serverTimestamp()});$('item').value='';$('note').value=''});
 
 async function restore(u){
  clear()
  const v=generation
- $('account').hidden=!!u;$('setup').hidden=!u
+ $('account').hidden=!!u;$('setup').hidden=!u;$('who').textContent=u?.email||''
  for(const id of ['shared','accountpass','family','name','item','note','qty'])$(id).value=''
  family=''
  if(!u){status('ログインしてください');return}
@@ -318,10 +419,10 @@ function syncTabs(){
  if(!tabNames.includes($('list').value))$('list').value=tabNames[0];
  drawTabs();
 }
-function drawTabs(){syncManageTab();
- $('tabs').replaceChildren();
- for(const n of tabNames){const b=button(n,async()=>{$('list').value=n;localStorage.setItem('tab:'+family,n);drawTabs();render()});b.classList.toggle('active',n===$('list').value);$('tabs').append(b)}
-}
+
+
+
+
 async function changeTabs(names,oldName=null,newName=null){
  const root=base(),uid=auth.currentUser.uid;
  const affected=oldName?items.filter(x=>!x.tabMeta&&!x.favMeta&&!x.ytMeta&&x.list===oldName):[];
@@ -331,10 +432,10 @@ async function changeTabs(names,oldName=null,newName=null){
  for(const x of affected)batch.update(doc(root,'items',x.id),{list:newName,actor:uid,updated:serverTimestamp()});
  await batch.commit();
 }
-$('options').onclick=()=>{const open=document.body.classList.toggle('settings');$('ytsettings').hidden=!open;$('options').innerHTML=open?'✕':"<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M12 2v4m0 12v4M2 12h4m12 0h4M5 5l3 3m8 8 3 3M5 19l3-3m8-8 3-3\"/><circle cx=\"12\" cy=\"12\" r=\"8\"/></svg>";window.scrollTo(0,0)};
-$('newtab').onclick=run(async()=>{const n=prompt('新しいタブ名')?.trim();if(!n)return;if(tabNames.includes(n))throw Error('同じ名前があります');if(n.length>40)throw Error('40文字以内にしてください');await changeTabs([...tabNames,n]);$('list').value=n;drawTabs();render()});
-$('renametab').onclick=run(async()=>{const old=$('list').value,n=prompt('新しい名前',old)?.trim();if(!n||n===old)return;if(tabNames.includes(n)||n.length>40)throw Error('別の40文字以内の名前にしてください');await changeTabs(tabNames.map(x=>x===old?n:x),old,n);$('list').value=n;drawTabs();render()});
-$('deltab').onclick=run(async()=>{const n=$('list').value;if(tabNames.length<=1)throw Error('最後のタブは削除できません');if(items.some(x=>!x.tabMeta&&!x.favMeta&&!x.ytMeta&&x.list===n))throw Error('商品があるタブは削除できません。商品を削除してから操作してください。');if(confirm(n+' を削除しますか？'))await changeTabs(tabNames.filter(x=>x!==n))});
+
+$('newtab').onclick=run(async()=>{const n=(await ask('新しいタブ名'))?.trim();if(!n)return;if(tabNames.includes(n))throw Error('同じ名前があります');if(n.length>40)throw Error('40文字以内にしてください');await changeTabs([...tabNames,n]);$('list').value=n;drawTabs();render()});
+$('renametab').onclick=run(async()=>{const old=$('list').value,n=(await ask('新しい名前',old))?.trim();if(!n||n===old)return;if(tabNames.includes(n)||n.length>40)throw Error('別の40文字以内の名前にしてください');await changeTabs(tabNames.map(x=>x===old?n:x),old,n);$('list').value=n;drawTabs();render()});
+$('deltab').onclick=run(async()=>{const n=$('list').value;if(tabNames.length<=1)throw Error('最後のタブは削除できません');if(items.some(x=>!x.tabMeta&&!x.favMeta&&!x.ytMeta&&x.list===n))throw Error('商品があるタブは削除できません。商品を削除してから操作してください。');if(await agree(n+' を削除しますか？'))await changeTabs(tabNames.filter(x=>x!==n))});
 for(const [id,delta] of [['lefttab',-1],['righttab',1]])$(id).onclick=run(async()=>{const a=[...tabNames],i=a.indexOf($('list').value),k=i+delta;if(k<0||k>=a.length)return;[a[i],a[k]]=[a[k],a[i]];await changeTabs(a)});
 for(const [id,delta] of [['minus',-1],['plus',1]])$(id).onclick=()=>{const q=$('qty'),m=q.value.match(/^(\d+)(.*)$/);q.value=Math.max(1,(m?Number(m[1]):0)+delta)+(m?m[2]:'個')};
 
@@ -347,17 +448,17 @@ async function editFavorites(fn){
 function drawFavorites(){
  const box=$('favrows');box.replaceChildren();const a=favorites();
  if(!a.length)box.textContent='お気に入りはまだありません。';
- for(const x of a){const row=document.createElement('article'),t=document.createElement('span');t.textContent=(x.icon?x.icon+' ':'')+x.title+' '+x.qty;t.title=t.textContent;row.append(t,button('追加',async()=>{await addDoc(sub('items'),{title:x.title,qty:x.qty,category:x.category,note:x.note,icon:x.icon||'',list:$('list').value,done:false,actor:auth.currentUser.uid,updated:serverTimestamp()});status('買い物リストに追加しました。')}),button('編集',async()=>{const icon=prompt('アイコン（絵文字など、空欄で解除）',x.icon||'');if(icon===null)return;const title=prompt('商品名',x.title)?.trim();if(!title)return;const qty=prompt('数量・単位',x.qty);if(qty===null)return;const category=prompt('分類',x.category);if(category===null)return;const note=prompt('メモ',x.note);if(note===null)return;await editFavorites(a=>a.map(y=>y.id===x.id?{...y,icon:icon.slice(0,16),title:title.slice(0,100),qty:qty.slice(0,60),category:category.slice(0,40),note:note.slice(0,200)}:y))}),...[-1,1].map(delta=>button(delta<0?'↑':'↓',()=>editFavorites(a=>{const b=[...a],i=b.findIndex(y=>y.id===x.id),k=i+delta;if(i>=0&&k>=0&&k<b.length)[b[i],b[k]]=[b[k],b[i]];return b}))),button('削除',async()=>{if(confirm(x.title+' をお気に入りから削除しますか？'))await editFavorites(a=>a.filter(y=>y.id!==x.id))}));box.append(row)}
+ for(const x of a){const row=document.createElement('article'),t=document.createElement('span');t.textContent=(x.icon?x.icon+' ':'')+x.title+' '+x.qty;t.title=t.textContent;row.append(t,button('追加',async()=>{await addDoc(sub('items'),{title:x.title,qty:x.qty,category:x.category,note:x.note,icon:x.icon||'',list:$('list').value,done:false,actor:auth.currentUser.uid,updated:serverTimestamp()});status('買い物リストに追加しました。')}),button('編集',async()=>{const icon=await ask('アイコン（絵文字など、空欄で解除）',x.icon||'');if(icon===null)return;const title=(await ask('商品名',x.title))?.trim();if(!title)return;const qty=await ask('数量・単位',x.qty);if(qty===null)return;const category=await ask('分類',x.category);if(category===null)return;const note=await ask('メモ',x.note);if(note===null)return;await editFavorites(a=>a.map(y=>y.id===x.id?{...y,icon:icon.slice(0,16),title:title.slice(0,100),qty:qty.slice(0,60),category:category.slice(0,40),note:note.slice(0,200)}:y))}),...[-1,1].map(delta=>button(delta<0?'↑':'↓',()=>editFavorites(a=>{const b=[...a],i=b.findIndex(y=>y.id===x.id),k=i+delta;if(i>=0&&k>=0&&k<b.length)[b[i],b[k]]=[b[k],b[i]];return b}))),button('削除',async()=>{if(await agree(x.title+' をお気に入りから削除しますか？'))await editFavorites(a=>a.filter(y=>y.id!==x.id))}));box.append(row)}
 }
-$('savefav').onclick=run(async()=>{const title=$('item').value.trim();if(!title)throw Error('商品名を入力してください。');const icon=prompt('アイコン（例：🥛、🥚、🧻）','');if(icon===null)return;const x={id:crypto.randomUUID(),icon:icon.slice(0,16),title,qty:$('qty').value.slice(0,60),category:$('category').value,note:$('note').value};await editFavorites(a=>[...a,x]);status('お気に入りに登録しました。')});
+$('savefav').onclick=run(async()=>{const title=$('item').value.trim();if(!title)throw Error('商品名を入力してください。');const icon=await ask('アイコン（任意）','');if(icon===null)return;const x={id:crypto.randomUUID(),icon:icon.slice(0,16),title,qty:$('qty').value.slice(0,60),category:$('category').value,note:$('note').value};await editFavorites(a=>[...a,x]);status('お気に入りに登録しました。')});
 
 function compareShopping(a,b){const done=Number(!!a.done)-Number(!!b.done);if(done)return done;const mode=$('sortitems').value;const time=x=>x.updated?.toMillis?.()||0;const name=()=>String(a.title||'').localeCompare(String(b.title||''),'ja');if(mode==='name')return name();if(mode==='category')return String(a.category||'').localeCompare(String(b.category||''),'ja')||name();return mode==='old'?time(a)-time(b):time(b)-time(a)}
 $('sortitems').value=localStorage.getItem('shoppingSort')||'recent';
 $('sortitems').onchange=()=>{localStorage.setItem('shoppingSort',$('sortitems').value);render()};
 $('opentabs').onclick=()=>{syncManageTab();$('tabdialog').showModal()};function syncManageTab(){const el=$('managetab');el.replaceChildren(...tabNames.map(n=>{const o=document.createElement('option');o.value=n;o.textContent=n;return o}));el.value=$('list').value} $('managetab').onchange=()=>{$('list').value=$('managetab').value;drawTabs();render()};
 $('openfav').onclick=()=>{$('favtarget').textContent=$('list').value;drawFavorites();$('favorites').showModal()};
-for(const b of document.querySelectorAll('[data-close]'))b.onclick=()=>$(b.dataset.close).close();
-$('newfav').onclick=run(async()=>{const title=prompt('商品名')?.trim();if(!title)return;const icon=prompt('アイコン（例：🥛、🥚、🧻）','');if(icon===null)return;const qty=prompt('数量・単位','1個');if(qty===null)return;const category=prompt('分類','食品');if(category===null)return;const note=prompt('メモ','');if(note===null)return;await editFavorites(a=>[...a,{id:crypto.randomUUID(),title:title.slice(0,100),icon:icon.slice(0,16),qty:qty.slice(0,60),category:category.slice(0,40),note:note.slice(0,200)}])});
+for(const b of document.querySelectorAll('[data-close]'))b.onclick=()=>dismiss($(b.dataset.close));
+$('newfav').onclick=run(async()=>{const title=(await ask('商品名'))?.trim();if(!title)return;const icon=await ask('アイコン（任意）','');if(icon===null)return;const qty=await ask('数量・単位','1個');if(qty===null)return;const category=await ask('分類','食品');if(category===null)return;const note=await ask('メモ','');if(note===null)return;await editFavorites(a=>[...a,{id:crypto.randomUUID(),title:title.slice(0,100),icon:icon.slice(0,16),qty:qty.slice(0,60),category:category.slice(0,40),note:note.slice(0,200)}])});
 
 const ytId='__family_share_youtube_v28';
 let ytPath='',ytUnlocked=new Map(),ytFamily='';
@@ -365,14 +466,76 @@ function resetYT(){$('ytsettings').hidden=true;ytPath='';ytUnlocked.clear();docu
 function ytNodes(){const d=items.find(x=>x.id===ytId&&x.ytMeta);return Array.isArray(d?.nodes)?d.nodes:[]}
 async function ytEdit(fn){const ref=doc(base(),'items',ytId),uid=auth.currentUser.uid;await runTransaction(db,async tx=>{const snap=await tx.get(ref);const a=fn(snap.data()?.nodes||[]);if(a.length>300)throw Error('登録は300件までです');tx.set(ref,{ytMeta:true,nodes:a,actor:uid,updated:serverTimestamp()})})}
 async function ytHash(pass,salt){const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(pass),'PBKDF2',false,['deriveBits']);const bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt:new TextEncoder().encode(salt),iterations:150000,hash:'SHA-256'},key,256);return Array.from(new Uint8Array(bits),b=>b.toString(16).padStart(2,'0')).join('')}
-async function ytOpen(x){if(x.lock&&ytUnlocked.get(x.id)!==x.lock){const p=prompt('親専用フォルダのパスワード');if(p===null)return;if(await ytHash(p,x.id)!==x.lock)throw Error('パスワードが違います');ytUnlocked.set(x.id,x.lock)}ytPath=x.id;$('ytplayer').replaceChildren();drawYT()}
-function drawYT(){if(ytFamily!==family){ytFamily=family;ytPath='';ytUnlocked.clear();$('ytplayer').replaceChildren()}const a=ytNodes();let cur=a.find(x=>x.id===ytPath);let check=cur;while(check){if(check.lock&&ytUnlocked.get(check.id)!==check.lock){ytPath='';cur=null;$('ytplayer').replaceChildren();break}check=a.find(x=>x.id===check.parent)}if(!cur)ytPath='';$('ytcrumb').textContent=cur?cur.title:'すべてのフォルダ';$('ytback').disabled=!cur;updateYTQueue();const box=$('ytrows');box.replaceChildren();for(const x of a.filter(x=>x.parent===ytPath)){const row=document.createElement('article'),t=document.createElement('span');t.textContent=(x.type==='folder'?(x.lock?'🔒 ':'📁 '):x.type==='video'?'▶ ':'📺 ')+x.title;if(x.type==='folder'){row.append(t,button('開く',()=>ytOpen(x)))}else{const link=document.createElement('a');link.className='ytlink';link.href=x.type==='video'?'https://www.youtube.com/watch?v='+x.video:x.url;link.target='_blank';link.rel='noopener noreferrer';if(x.video||x.thumb){const img=document.createElement('img');img.className='ytthumb'+(x.type==='channel'?' channel':'');img.loading='lazy';img.alt='';img.src=x.video?'https://i.ytimg.com/vi/'+x.video+'/mqdefault.jpg':x.thumb;img.onerror=()=>img.remove();link.append(img)}link.append(t);row.append(link)}if(x.type==='video'){const toggle=button(x.skipQueue?'⊘':'◉',async()=>{await ytEdit(a=>a.map(y=>y.id===x.id?{...y,skipQueue:!y.skipQueue}:y))});toggle.innerHTML=x.skipQueue?"<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m3 3 18 18M10 5h2c6 0 10 7 10 7a20 20 0 0 1-3 4M6 6a20 20 0 0 0-4 6s4 7 10 7a10 10 0 0 0 4-1\"/></svg>":"<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/></svg>";toggle.className='ytqueueToggle'+(x.skipQueue?' excluded':'');toggle.setAttribute('aria-label',x.skipQueue?'連続再生に含める':'連続再生から除外');toggle.setAttribute('aria-pressed',String(!!x.skipQueue));toggle.title=x.skipQueue?'連続再生対象外':'連続再生対象';row.classList.toggle('ytExcluded',!!x.skipQueue);row.append(toggle)}else{row.append(button('編集',async()=>{if(x.lock&&ytUnlocked.get(x.id)!==x.lock){const p=prompt('現在のパスワード');if(p===null||await ytHash(p,x.id)!==x.lock)throw Error('パスワードが違います')}const title=prompt('名前',x.title)?.trim();if(!title)return;let lock=x.lock||'';if(x.type==='folder'){const p=prompt('新しいパスワード（空欄でロック解除、キャンセルで変更なし）');if(p!==null){if(p&&p.length<4)throw Error('4文字以上にしてください');lock=p?await ytHash(p,x.id):''}}await ytEdit(a=>a.map(y=>y.id===x.id?{...y,title:title.slice(0,100),lock}:y));ytUnlocked.delete(x.id)}))}row.append(button('削除',async()=>{if(x.lock&&ytUnlocked.get(x.id)!==x.lock){const p=prompt('パスワード');if(p===null||await ytHash(p,x.id)!==x.lock)throw Error('パスワードが違います')}if(!confirm('削除しますか？'))return;await ytEdit(a=>{if(a.some(y=>y.parent===x.id))throw Error('中身があるフォルダは削除できません');return a.filter(y=>y.id!==x.id)})}));row.dataset.ytid=x.id;const grip=document.createElement('button');grip.type='button';grip.className='draghandle';grip.innerHTML="<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01\" stroke-width=\"4\"/></svg>";grip.setAttribute('aria-label','上下にドラッグして並べ替え');row.prepend(grip);bindYTDrag(grip,row,x.id);box.append(row)}}
-$('navshop').onclick=()=>{$('ytsettings').hidden=true;document.body.classList.remove('yt','settings');$('shopping').hidden=false;$('ytpage').hidden=true;$('ytplayer').replaceChildren();ytUnlocked.clear();ytPath='';$('options').innerHTML="<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M12 2v4m0 12v4M2 12h4m12 0h4M5 5l3 3m8 8 3 3M5 19l3-3m8-8 3-3\"/><circle cx=\"12\" cy=\"12\" r=\"8\"/></svg>"};
-$('navyt').onclick=()=>{$('ytsettings').hidden=true;document.body.classList.remove('settings');$('shopping').hidden=true;document.body.classList.add('yt');$('ytpage').hidden=false;$('options').innerHTML="<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M12 2v4m0 12v4M2 12h4m12 0h4M5 5l3 3m8 8 3 3M5 19l3-3m8-8 3-3\"/><circle cx=\"12\" cy=\"12\" r=\"8\"/></svg>";drawYT()};
+async function ytOpen(x){if(x.lock&&ytUnlocked.get(x.id)!==x.lock){const p=await ask('親専用フォルダのパスワード');if(p===null)return;if(await ytHash(p,x.id)!==x.lock)throw Error('パスワードが違います');if(document.hidden||!ytNodes().some(y=>y.id===x.id&&y.lock===x.lock))return;ytUnlocked.set(x.id,x.lock)}ytPath=x.id;$('ytplayer').replaceChildren();drawYT()}
+let lastYT=null,lastPath=null
+const locked=x=>x.lock&&ytUnlocked.get(x.id)!==x.lock
+function art(x){
+ const img=el('img',x.type==='channel'?'channel':'')
+ img.alt='';img.loading='lazy';img.src=x.video?'https://i.ytimg.com/vi/'+x.video+'/mqdefault.jpg':x.thumb
+ img.onerror=()=>img.remove();return img
+}
+function cover(nodes,isLocked=false){
+ const c=el('span','cover'),pics=isLocked?[]:nodes.filter(x=>x.type!=='folder'&&(x.video||x.thumb)).slice(0,3)
+ c.innerHTML=svg(isLocked?'lock':'folder')
+ if(pics.length){const tiles=el('span','tiles count'+pics.length);tiles.append(...pics.map(art));c.append(tiles)}
+ return c
+}
+function count(nodes){const v=nodes.filter(x=>x.type==='video');return '動画 '+v.length+'本  ·  再生対象 '+v.filter(x=>!x.skipQueue&&/^[\w-]{11}$/.test(x.video)).length+'本'}
+function drawYT(){
+ if(ytFamily!==family){ytFamily=family;ytPath='';ytUnlocked.clear()}
+ const a=ytNodes(),trail=[]
+ let cur=a.find(x=>x.id===ytPath),p=cur
+ while(p){
+ if((p.parent&&!a.some(y=>y.id===p.parent))||locked(p)||trail.includes(p)){cur=null;trail.length=0;break}
+ trail.unshift(p);p=a.find(x=>x.id===p.parent)
+ }
+ if(!cur)ytPath=''
+ const token=JSON.stringify([a,ytPath,[...ytUnlocked]])
+ if(token===lastYT)return
+ lastYT=token
+ const group=a.filter(x=>x.parent===ytPath),box=$('ytrows'),top=$('collection')
+ const prevPositions=new Map()
+ if(lastPath===ytPath&&!reduced()&&document.body.classList.contains('yt')&&box.offsetWidth){for(const r of box.children)if(r.dataset.ytid)prevPositions.set(r.dataset.ytid,r.offsetTop)}
+ if(lastPath!==ytPath){
+ $('ytfromdialog').close();$('ytfromrows').replaceChildren()
+ if(lastPath!==null&&document.body.classList.contains('yt')&&!document.body.classList.contains('settings'))window.scrollTo(0,0)
+ lastPath=ytPath
+ if(!reduced())top.animate([{opacity:.5,transform:'translateX(10px)'},{opacity:1,transform:'none'}],{duration:220})
+ }
+ $('ytcrumb').textContent=['YouTube',...trail.map(x=>x.title)].join('  /  ');$('ytback').hidden=!cur
+ const info=el('div','info')
+ info.append(el('strong','',cur?.title||'マイライブラリ'),el('small','',count(group)))
+ top.replaceChildren(info,cover(group));updateYTQueue()
+ box.replaceChildren()
+ if(!group.length)box.append(el('p','empty','好きな動画やチャンネルを追加しましょう。'))
+ for(const x of group){
+ const row=el('article','media '+x.type),t=el('span','info')
+ t.append(el('strong','',x.title))
+ if(x.type==='folder'){
+ const b=button('',()=>ytOpen(x)),children=a.filter(y=>y.parent===x.id)
+ b.className='ytlink';t.append(el('small','',count(children)))
+ if(x.lock)t.firstChild.insertAdjacentHTML('afterbegin',svg('lock'))
+ b.append(cover(children,locked(x)),t);row.append(b)
+ }else{
+ const link=el('a','ytlink'),thumb=el('span','thumb');thumb.innerHTML=svg(x.video?'play':'user')
+ link.href=x.type==='video'?'https://www.youtube.com/watch?v='+x.video:x.url
+ link.target='_blank';link.rel='noopener noreferrer'
+ if(x.video||x.thumb)thumb.append(art(x))
+ if(x.type==='channel')t.append(el('small','','チャンネル'))
+ link.append(thumb,t);row.append(link)
+ }
+if(x.type==='video'){const toggle=button(x.skipQueue?'⊘':'◉',async()=>{await ytEdit(a=>a.map(y=>y.id===x.id?{...y,skipQueue:!y.skipQueue}:y))});toggle.innerHTML=x.skipQueue?"<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m3 3 18 18M10 5h2c6 0 10 7 10 7a20 20 0 0 1-3 4M6 6a20 20 0 0 0-4 6s4 7 10 7a10 10 0 0 0 4-1\"/></svg>":"<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/></svg>";toggle.className='ytqueueToggle'+(x.skipQueue?' excluded':'');toggle.setAttribute('aria-label',x.skipQueue?'連続再生に含める':'連続再生から除外');toggle.setAttribute('aria-pressed',String(!!x.skipQueue));toggle.title=x.skipQueue?'連続再生対象外':'連続再生対象';row.classList.toggle('ytExcluded',!!x.skipQueue);row.append(toggle)}else{row.append(button('編集',async()=>{if(x.lock&&ytUnlocked.get(x.id)!==x.lock){const p=await ask('現在のパスワード');if(p===null||await ytHash(p,x.id)!==x.lock)throw Error('パスワードが違います')}const title=(await ask('名前',x.title))?.trim();if(!title)return;let lock=x.lock||'';if(x.type==='folder'){const p=await ask('新しいパスワード（空欄でロック解除、キャンセルで変更なし）');if(p!==null){if(p&&p.length<4)throw Error('4文字以上にしてください');lock=p?await ytHash(p,x.id):''}}await ytEdit(a=>a.map(y=>y.id===x.id?{...y,title:title.slice(0,100),lock}:y));ytUnlocked.delete(x.id)}))}if(x.type!=='video')decorate(row.lastChild,'edit',true);row.append(button('削除',async()=>{if(x.lock&&ytUnlocked.get(x.id)!==x.lock){const p=await ask('パスワード');if(p===null||await ytHash(p,x.id)!==x.lock)throw Error('パスワードが違います')}if(!await agree('削除しますか？'))return;await ytEdit(a=>{if(a.some(y=>y.parent===x.id))throw Error('中身があるフォルダは削除できません');return a.filter(y=>y.id!==x.id)})}));row.dataset.ytid=x.id;const grip=document.createElement('button');grip.type='button';grip.className='draghandle';grip.innerHTML="<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01\" stroke-width=\"4\"/></svg>";grip.setAttribute('aria-label','上下にドラッグして並べ替え');row.prepend(grip);bindYTDrag(grip,row,x.id);box.append(row)}
+ if(prevPositions.size)for(const r of box.children){
+ const dy=prevPositions.get(r.dataset.ytid)-r.offsetTop
+ if(dy)r.animate([{transform:'translateY('+dy+'px)'},{transform:'none'}],{duration:190,easing:'ease-out'})
+ }
+}
+
+
 $('ytback').onclick=()=>{const cur=ytNodes().find(x=>x.id===ytPath);ytPath=cur?.parent||'';$('ytplayer').replaceChildren();drawYT()};
-$('ytfolder').onclick=run(async()=>{const title=prompt('フォルダ名')?.trim();if(!title)return;const id=crypto.randomUUID(),p=prompt('親専用パスワード（通常フォルダは空欄）','');if(p===null)return;if(p&&p.length<4)throw Error('4文字以上にしてください');const lock=p?await ytHash(p,id):'';await ytEdit(a=>[...a,{id,parent:ytPath,type:'folder',title:title.slice(0,100),lock}])});
-$('ytadd').onclick=run(async()=>{const raw=prompt('YouTube動画またはチャンネルのURL');if(!raw)return;const u=new URL(raw);if(u.protocol!=='https:'||!['youtube.com','www.youtube.com','m.youtube.com','youtu.be'].includes(u.hostname))throw Error('YouTubeのURLを入力してください');const video=u.hostname==='youtu.be'?u.pathname.split('/')[1]:u.searchParams.get('v')||(/^\/(shorts|live|embed)\//.test(u.pathname)?u.pathname.split('/')[2]:'');const isVideo=/^[A-Za-z0-9_-]{11}$/.test(video||'');if(!isVideo&&!/^\/(channel\/|@|c\/|user\/)/.test(u.pathname))throw Error('動画またはチャンネルURLを入力してください');const meta=await ytMetadata(u.href,isVideo?video:'');const title=meta.title||prompt('正式名称を自動取得できませんでした。登録名を入力してください。',isVideo?'':decodeURIComponent(u.pathname.split('/').filter(Boolean).pop()||''))?.trim();if(!title)return;await ytEdit(a=>[...a,{id:crypto.randomUUID(),parent:ytPath,type:isVideo?'video':'channel',title:title.slice(0,100),video:isVideo?video:'',url:u.href,thumb:meta.thumb||''}])});
-document.addEventListener('visibilitychange',()=>{if(document.hidden){ytUnlocked.clear();ytPath='';$('ytplayer').replaceChildren();drawYT()}});
+$('ytfolder').onclick=run(async()=>{const origin=ytPath,v=generation;const title=(await ask('フォルダ名'))?.trim();if(!title)return;const id=crypto.randomUUID(),p=await ask('親専用パスワード（通常フォルダは空欄）','');if(p===null)return;if(p&&p.length<4)throw Error('4文字以上にしてください');const lock=p?await ytHash(p,id):'';if(v!==generation||origin!==ytPath)return;await ytEdit(a=>[...a,{id,parent:ytPath,type:'folder',title:title.slice(0,100),lock}])});
+$('ytadd').onclick=run(async()=>{const origin=ytPath,v=generation;const raw=await ask('YouTube動画またはチャンネルのURL');if(!raw)return;const u=new URL(raw);if(u.protocol!=='https:'||!['youtube.com','www.youtube.com','m.youtube.com','youtu.be'].includes(u.hostname))throw Error('YouTubeのURLを入力してください');const video=u.hostname==='youtu.be'?u.pathname.split('/')[1]:u.searchParams.get('v')||(/^\/(shorts|live|embed)\//.test(u.pathname)?u.pathname.split('/')[2]:'');const isVideo=/^[A-Za-z0-9_-]{11}$/.test(video||'');if(!isVideo&&!/^\/(channel\/|@|c\/|user\/)/.test(u.pathname))throw Error('動画またはチャンネルURLを入力してください');const meta=await ytMetadata(u.href,isVideo?video:'');if(v!==generation||origin!==ytPath)return;const title=meta.title||await ask('正式名称を自動取得できませんでした。登録名を入力してください。',isVideo?'':decodeURIComponent(u.pathname.split('/').filter(Boolean).pop()||''))?.trim();if(!title)return;if(v!==generation||origin!==ytPath)return;await ytEdit(a=>[...a,{id:crypto.randomUUID(),parent:ytPath,type:isVideo?'video':'channel',title:title.slice(0,100),video:isVideo?video:'',url:u.href,thumb:meta.thumb||''}])});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){$('ytfromdialog').close();$('ytfromrows').replaceChildren();if(ytPath)document.querySelectorAll('.ask[open]').forEach(d=>d.close());ytUnlocked.clear();ytPath='';$('ytplayer').replaceChildren();drawYT()}});
 
 
 async function ytMetadata(url,video){
@@ -380,7 +543,7 @@ async function ytMetadata(url,video){
  if(key){try{const u=new URL(url),parts=u.pathname.split('/').filter(Boolean);const q=new URLSearchParams({part:'snippet',key});let endpoint='channels';if(video){endpoint='videos';q.set('id',video)}else if(parts[0]==='channel'){q.set('id',parts[1])}else if(parts[0]?.startsWith('@')){q.set('forHandle',parts[0])}else if(parts[0]==='user'){q.set('forUsername',parts[1])}else{return {}}const res=await fetch('https://www.googleapis.com/youtube/v3/'+endpoint+'?'+q,{signal:AbortSignal.timeout(10000)});const data=await res.json();if(!res.ok)throw Error(data.error?.message||'API取得失敗');const m=data.items?.[0]?.snippet;if(m)return {title:m.title,thumb:m.thumbnails?.medium?.url||m.thumbnails?.default?.url||''};}catch(e){status('YouTube API: '+e.message)}}
  if(!video)return {};try{const res=await fetch('https://www.youtube.com/oembed?format=json&url='+encodeURIComponent('https://www.youtube.com/watch?v='+video),{signal:AbortSignal.timeout(6000)});if(!res.ok)return {};const m=await res.json();return {title:typeof m.title==='string'?m.title:'',thumb:''}}catch{return {}}
 }
-$('ytapikey').onclick=()=>{const k=prompt('YouTube Data API v3 のブラウザ用APIキー（この端末に保存。空欄で解除）',localStorage.getItem('ytDataKey')||'');if(k===null)return;if(k.trim())localStorage.setItem('ytDataKey',k.trim());else localStorage.removeItem('ytDataKey')};
+$('ytapikey').onclick=async()=>{const k=await ask('YouTube Data API v3 のブラウザ用APIキー（この端末に保存。空欄で解除）',localStorage.getItem('ytDataKey')||'');if(k===null)return;if(k.trim())localStorage.setItem('ytDataKey',k.trim());else localStorage.removeItem('ytDataKey');toast('設定を保存しました')};
 $('ytrefreshmeta').onclick=run(async()=>{if(!localStorage.getItem('ytDataKey'))throw Error('先に名称・アイコン取得設定でAPIキーを登録してください');const a=ytNodes().filter(x=>x.parent===ytPath&&x.type!=='folder');const changes=new Map();for(const x of a){const m=await ytMetadata(x.url,x.video);if(m.title)changes.set(x.id,m)}if(changes.size)await ytEdit(a=>a.map(x=>changes.has(x.id)?{...x,...changes.get(x.id)}:x));status(changes.size+'件の名称・画像を更新しました。')});
 
 function bindYTDrag(grip,row,id){
@@ -394,11 +557,51 @@ function bindYTDrag(grip,row,id){
 }
 
 function ytQueue(){return ytNodes().filter(x=>x.parent===ytPath&&x.type==='video'&&!x.skipQueue&&/^[A-Za-z0-9_-]{11}$/.test(x.video||''))}
-function updateYTQueue(){const n=ytQueue().length;for(const id of ['ytplayall','ytshuffle','ytfrom'])$(id).disabled=!n;$('ytplayall').textContent='▶ 連続再生 ('+n+')'}
+function updateYTQueue(){const n=ytQueue().length;for(const id of ['ytplayall','ytshuffle','ytfrom'])$(id).disabled=!n;$('ytplayall').innerHTML=svg('play')+'連続再生'}
 function playYTQueue(entries){const ids=entries.map(x=>x.video);if(!ids.length)return;if(ids.length>50){status('一度に再生できる動画は50件までです。先頭50件を開きます。');ids.length=50}const url='https://www.youtube.com/watch_videos?video_ids='+ids.join(',');window.open(url,'_blank','noopener,noreferrer')}
 $('ytplayall').onclick=()=>playYTQueue(ytQueue());
 $('ytshuffle').onclick=()=>{const a=ytQueue();for(let i=a.length-1;i>0;i--){const k=Math.floor(Math.random()*(i+1));[a[i],a[k]]=[a[k],a[i]]}playYTQueue(a)};
 $('ytfrom').onclick=()=>{const a=ytQueue(),box=$('ytfromrows');box.replaceChildren();a.forEach((x,i)=>{const b=document.createElement('button');b.textContent=(i+1)+'. '+x.title;b.onclick=()=>{$('ytfromdialog').close();const current=ytQueue(),start=current.findIndex(y=>y.id===x.id);if(start>=0)playYTQueue(current.slice(start))};box.append(b)});$('ytfromdialog').showModal()};
 $('ytfromclose').onclick=()=>$('ytfromdialog').close();
 
-const themeMedia=matchMedia('(prefers-color-scheme: dark)');function applyTheme(){const choice=localStorage.getItem('fsTheme')||'auto';$('themechoice').value=choice;document.documentElement.dataset.theme=choice==='auto'?(themeMedia.matches?'dark':'light'):choice;document.querySelector('meta[name=theme-color]').content=document.documentElement.dataset.theme==='dark'?'#101722':'#f4f6fa'}$('themechoice').onchange=()=>{localStorage.setItem('fsTheme',$('themechoice').value);applyTheme()};themeMedia.addEventListener('change',applyTheme);applyTheme();
+const themeMedia=matchMedia('(prefers-color-scheme: dark)')
+function reduced(){return $('reduce').checked||matchMedia('(prefers-reduced-motion: reduce)').matches}
+const palettes=[
+ ['mid','ミッドナイト','#414cc5','#81ddff','#121933','#b3bcff'],
+ ['aur','オーロラ','#7235be','#55ebdf','#201536','#d8afff'],
+ ['gold','シャンパン','#805615','#ffe1a3','#251e17','#ffda91'],
+ ['sun','サンセット','#b03642','#ffb562','#30191e','#ffa998'],
+ ['mono','モノクローム','#252528','#bbbcc2','#19191a','#eeeef0']]
+function applyTheme(){
+ const root=document.documentElement,mode=localStorage.fsTheme||'auto',dark=mode==='auto'?themeMedia.matches:mode==='dark'
+ const [id,,a,b,c,d]=palettes.find(x=>x[0]===localStorage.fsPalette)||palettes[0]
+ root.dataset.theme=dark?'dark':'light';root.dataset.palette=id
+ for(const [k,v] of Object.entries({accent:dark?d:a,ink:a,glow:b,deep:c}))root.style.setProperty('--'+k,v)
+ document.querySelector('meta[name=theme-color]').content=getComputedStyle(document.body).backgroundColor
+ document.querySelectorAll('[data-choice]').forEach(b=>b.setAttribute('aria-pressed',[id,mode].includes(b.dataset.choice)))
+}
+for(const [id,name,k] of [['auto','端末','phone'],['light','ライト','sun'],['dark','ダーク','moon']]){
+ const b=button(name,()=>{localStorage.fsTheme=id;applyTheme()});decorate(b,k);b.dataset.choice=id;$('modes').append(b)
+}
+for(const [id,name,a,b] of palettes){
+ const btn=button(name,()=>{localStorage.fsPalette=id;applyTheme()});btn.dataset.choice=id;btn.style.setProperty('--swatch','linear-gradient(130deg,'+a+' 45%,'+b+')');$('colors').append(btn)
+}
+$('reduce').checked=localStorage.fsReduce==='true'
+$('reduce').onchange=()=>document.documentElement.classList.toggle('reduce',(localStorage.fsReduce=String($('reduce').checked))==='true')
+$('reduce').onchange();themeMedia.addEventListener('change',applyTheme);applyTheme()
+const positions={}
+function screen(){return document.body.classList.contains('settings')?'settings':document.body.classList.contains('yt')?'yt':'shop'}
+function move(to){
+ const from=screen();if(from===to)return
+ positions[from]=window.scrollY
+ const settings=to==='settings',yt=settings?from==='yt':to==='yt'
+ document.body.classList.toggle('settings',settings);document.body.classList.toggle('yt',yt)
+ $('shopping').hidden=yt;$('ytpage').hidden=!yt;$('ytsettings').hidden=!settings
+ $('options').innerHTML=svg(settings?'close':'gear');$('options').setAttribute('aria-label',settings?'閉じる':'オプション')
+ $('navshop').setAttribute('aria-pressed',to==='shop');$('navyt').setAttribute('aria-pressed',to==='yt')
+ align();window.scrollTo(0,positions[to]||0)
+}
+$('options').onclick=()=>move(screen()==='settings'?(document.body.classList.contains('yt')?'yt':'shop'):'settings')
+$('navshop').onclick=()=>move('shop');$('navyt').onclick=()=>move('yt')
+
+
