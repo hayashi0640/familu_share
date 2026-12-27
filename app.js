@@ -89,7 +89,7 @@ async function copy(value){
  try{await navigator.clipboard.writeText(value);status('コピーしました。家族だけに送ってください。')}
  catch{prompt('長押ししてコピーしてください',value)}
 }
-$('invite').onclick=run(()=>copy(new URL('./index.html?v=2.8#family='+family,location.href).href))
+$('invite').onclick=run(()=>copy(new URL('./index.html?v=2.9#family='+family,location.href).href))
 $('refresh').onclick=run(()=>enter(family))
 
 // One-time response for the host. The shared password and stored verifier stay out of the code.
@@ -266,8 +266,8 @@ function showItems(){
  status('買い物リストを確認中…')
  itemStop=onSnapshot(sub('items'),{includeMetadataChanges:true},s=>{
   if(v!==generation||!itemStop)return
-  if(s.metadata.fromCache&&$('shopping').hidden)return
-  $('shopping').hidden=false;document.body.classList.add('connected');$('options').hidden=false;$('bottomnav').hidden=false
+  if(s.metadata.fromCache&&!document.body.classList.contains('connected'))return
+  $('shopping').hidden=document.body.classList.contains('yt');document.body.classList.add('connected');$('options').hidden=false;$('bottomnav').hidden=false
   status(s.metadata.hasPendingWrites?'保存中…':s.metadata.fromCache?'通信の復帰待ちです。':'家族リストに接続しました。')
   items=s.docs.map(d=>({...d.data(),id:d.id}));syncTabs();render();drawFavorites();drawYT()
  },e=>{if(v===generation){hideItems();err(e)}})
@@ -367,8 +367,8 @@ async function ytEdit(fn){const ref=doc(base(),'items',ytId),uid=auth.currentUse
 async function ytHash(pass,salt){const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(pass),'PBKDF2',false,['deriveBits']);const bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt:new TextEncoder().encode(salt),iterations:150000,hash:'SHA-256'},key,256);return Array.from(new Uint8Array(bits),b=>b.toString(16).padStart(2,'0')).join('')}
 async function ytOpen(x){if(x.lock&&ytUnlocked.get(x.id)!==x.lock){const p=prompt('親専用フォルダのパスワード');if(p===null)return;if(await ytHash(p,x.id)!==x.lock)throw Error('パスワードが違います');ytUnlocked.set(x.id,x.lock)}ytPath=x.id;$('ytplayer').replaceChildren();drawYT()}
 function drawYT(){if(ytFamily!==family){ytFamily=family;ytPath='';ytUnlocked.clear();$('ytplayer').replaceChildren()}const a=ytNodes();let cur=a.find(x=>x.id===ytPath);let check=cur;while(check){if(check.lock&&ytUnlocked.get(check.id)!==check.lock){ytPath='';cur=null;$('ytplayer').replaceChildren();break}check=a.find(x=>x.id===check.parent)}if(!cur)ytPath='';$('ytcrumb').textContent=cur?cur.title:'すべてのフォルダ';$('ytback').disabled=!cur;const box=$('ytrows');box.replaceChildren();for(const x of a.filter(x=>x.parent===ytPath)){const row=document.createElement('article'),t=document.createElement('span');t.textContent=(x.type==='folder'?(x.lock?'🔒 ':'📁 '):x.type==='video'?'▶ ':'📺 ')+x.title;row.append(t,button(x.type==='folder'?'開く':x.type==='video'?'再生':'チャンネル',async()=>{if(x.type==='folder')return ytOpen(x);if(x.type==='video'){const frame=document.createElement('iframe');frame.src='https://www.youtube-nocookie.com/embed/'+x.video;frame.allow='autoplay; encrypted-media; picture-in-picture; fullscreen';frame.allowFullscreen=true;frame.title=x.title;$('ytplayer').replaceChildren(frame);frame.scrollIntoView({behavior:'smooth'});return}if(confirm('チャンネル一覧はYouTubeのサイトで開きます。続けますか？'))window.open(x.url,'_blank','noopener,noreferrer')}),button('編集',async()=>{if(x.lock&&ytUnlocked.get(x.id)!==x.lock){const p=prompt('現在のパスワード');if(p===null||await ytHash(p,x.id)!==x.lock)throw Error('パスワードが違います')}const title=prompt('名前',x.title)?.trim();if(!title)return;let lock=x.lock||'';if(x.type==='folder'){const p=prompt('新しいパスワード（空欄でロック解除、キャンセルで変更なし）');if(p!==null){if(p&&p.length<4)throw Error('4文字以上にしてください');lock=p?await ytHash(p,x.id):''}}await ytEdit(a=>a.map(y=>y.id===x.id?{...y,title:title.slice(0,100),lock}:y));ytUnlocked.delete(x.id)}),button('削除',async()=>{if(x.lock&&ytUnlocked.get(x.id)!==x.lock){const p=prompt('パスワード');if(p===null||await ytHash(p,x.id)!==x.lock)throw Error('パスワードが違います')}if(!confirm('削除しますか？'))return;await ytEdit(a=>{if(a.some(y=>y.parent===x.id))throw Error('中身があるフォルダは削除できません');return a.filter(y=>y.id!==x.id)})}));box.append(row)}}
-$('navshop').onclick=()=>{document.body.classList.remove('yt','settings');$('ytpage').hidden=true;$('ytplayer').replaceChildren();ytUnlocked.clear();ytPath='';$('options').textContent='⚙'};
-$('navyt').onclick=()=>{document.body.classList.remove('settings');document.body.classList.add('yt');$('ytpage').hidden=false;$('options').textContent='⚙';drawYT()};
+$('navshop').onclick=()=>{document.body.classList.remove('yt','settings');$('shopping').hidden=false;$('ytpage').hidden=true;$('ytplayer').replaceChildren();ytUnlocked.clear();ytPath='';$('options').textContent='⚙'};
+$('navyt').onclick=()=>{document.body.classList.remove('settings');$('shopping').hidden=true;document.body.classList.add('yt');$('ytpage').hidden=false;$('options').textContent='⚙';drawYT()};
 $('ytback').onclick=()=>{const cur=ytNodes().find(x=>x.id===ytPath);ytPath=cur?.parent||'';$('ytplayer').replaceChildren();drawYT()};
 $('ytfolder').onclick=run(async()=>{const title=prompt('フォルダ名')?.trim();if(!title)return;const id=crypto.randomUUID(),p=prompt('親専用パスワード（通常フォルダは空欄）','');if(p===null)return;if(p&&p.length<4)throw Error('4文字以上にしてください');const lock=p?await ytHash(p,id):'';await ytEdit(a=>[...a,{id,parent:ytPath,type:'folder',title:title.slice(0,100),lock}])});
 $('ytadd').onclick=run(async()=>{const raw=prompt('YouTube動画またはチャンネルのURL');if(!raw)return;const u=new URL(raw);if(u.protocol!=='https:'||!['youtube.com','www.youtube.com','m.youtube.com','youtu.be'].includes(u.hostname))throw Error('YouTubeのURLを入力してください');const video=u.hostname==='youtu.be'?u.pathname.split('/')[1]:u.searchParams.get('v')||(/^\/(shorts|live|embed)\//.test(u.pathname)?u.pathname.split('/')[2]:'');const isVideo=/^[A-Za-z0-9_-]{11}$/.test(video||'');if(!isVideo&&!/^\/(channel\/|@|c\/|user\/)/.test(u.pathname))throw Error('動画またはチャンネルURLを入力してください');const title=prompt('登録名')?.trim();if(!title)return;await ytEdit(a=>[...a,{id:crypto.randomUUID(),parent:ytPath,type:isVideo?'video':'channel',title:title.slice(0,100),video:isVideo?video:'',url:u.href}])});
