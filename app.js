@@ -1,6 +1,6 @@
 import {app} from './firebase-config.js';
 import {getAuth,onAuthStateChanged,createUserWithEmailAndPassword,signInWithEmailAndPassword,signOut} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
-import {getFirestore,doc,collection,setDoc,getDocFromServer,runTransaction,onSnapshot,addDoc,updateDoc,deleteDoc,serverTimestamp} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
+import {getFirestore,doc,collection,setDoc,getDocFromServer,runTransaction,onSnapshot,addDoc,updateDoc,deleteDoc,serverTimestamp,writeBatch} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 const auth=getAuth(app),db=getFirestore(app),$=id=>document.getElementById(id);
 let family='',stop=[],items=[];
 
@@ -28,6 +28,7 @@ const base=()=>doc(db,'families',family);
 const sub=(name)=>collection(base(),name);
 
 function hideItems(){
+ document.body.classList.remove('connected','settings');$('options').hidden=true;
  itemStop?.();itemStop=null;items=[]
  $('shopping').hidden=true
  $('items').replaceChildren()
@@ -88,7 +89,7 @@ async function copy(value){
  try{await navigator.clipboard.writeText(value);status('コピーしました。家族だけに送ってください。')}
  catch{prompt('長押ししてコピーしてください',value)}
 }
-$('invite').onclick=run(()=>copy(new URL('./index.html?v=2.3#family='+family,location.href).href))
+$('invite').onclick=run(()=>copy(new URL('./index.html?v=2.4#family='+family,location.href).href))
 $('refresh').onclick=run(()=>enter(family))
 
 // One-time response for the host. The shared password and stored verifier stay out of the code.
@@ -266,12 +267,12 @@ function showItems(){
  itemStop=onSnapshot(sub('items'),{includeMetadataChanges:true},s=>{
   if(v!==generation||!itemStop)return
   if(s.metadata.fromCache&&$('shopping').hidden)return
-  $('shopping').hidden=false
+  $('shopping').hidden=false;document.body.classList.add('connected');$('options').hidden=false
   status(s.metadata.hasPendingWrites?'保存中…':s.metadata.fromCache?'通信の復帰待ちです。':'家族リストに接続しました。')
-  items=s.docs.map(d=>({...d.data(),id:d.id}));render()
+  items=s.docs.map(d=>({...d.data(),id:d.id}));syncTabs();render()
  },e=>{if(v===generation){hideItems();err(e)}})
 }
-function render(){const box=$('items');box.replaceChildren();for(const x of items.filter(x=>x.list===$('list').value.trim()).sort((a,b)=>Number(a.done)-Number(b.done))){const r=document.createElement('article'),c=document.createElement('input');c.type='checkbox';c.checked=x.done;c.onchange=run(()=>updateDoc(doc(sub('items'),x.id),{done:c.checked,actor:auth.currentUser.uid,updated:serverTimestamp()}));const t=document.createElement('span');t.textContent=x.title+' '+x.qty+' '+x.category+' '+x.note;if(x.done)t.style.textDecoration='line-through';const b=document.createElement('button');b.textContent='削除';b.onclick=run(async()=>{if(confirm('削除しますか？'))await deleteDoc(doc(sub('items'),x.id))});r.append(c,t,b);box.append(r)}}
+function render(){const box=$('items');box.replaceChildren();for(const x of items.filter(x=>!x.tabMeta&&x.list===$('list').value.trim()).sort((a,b)=>Number(a.done)-Number(b.done))){const r=document.createElement('article'),c=document.createElement('input');c.type='checkbox';c.checked=x.done;c.onchange=run(()=>updateDoc(doc(sub('items'),x.id),{done:c.checked,actor:auth.currentUser.uid,updated:serverTimestamp()}));const t=document.createElement('span');t.textContent=x.title+' '+x.qty+' '+x.category+' '+x.note;if(x.done)t.style.textDecoration='line-through';const b=document.createElement('button');b.textContent='削除';b.onclick=run(async()=>{if(confirm('削除しますか？'))await deleteDoc(doc(sub('items'),x.id))});r.append(c,t,b);box.append(r)}}
 $('list').oninput=render;
 $('add').onclick=run(async()=>{const title=$('item').value.trim();if(!title)return;await addDoc(sub('items'),{title,qty:$('qty').value,category:$('category').value,note:$('note').value,list:$('list').value.trim(),done:false,actor:auth.currentUser.uid,updated:serverTimestamp()});$('item').value='';$('note').value=''});
 
@@ -305,3 +306,34 @@ async function restore(u){
 onAuthStateChanged(auth,restore)
 window.addEventListener('hashchange',()=>restore(auth.currentUser))
 $('retry').onclick=run(()=>restore(auth.currentUser))
+
+const metaId='__family_share_tabs_v24';
+let tabNames=[],tabFamily='';
+function syncTabs(){
+ const meta=items.find(x=>x.id===metaId&&x.tabMeta===true);
+ const names=meta&&Array.isArray(meta.tabs)?meta.tabs:['スーパー','Amazonセール'];
+ tabNames=[...new Set([...names,...items.filter(x=>!x.tabMeta).map(x=>x.list)].filter(x=>typeof x==='string'&&x.trim()))];
+ if(!tabNames.length)tabNames=['スーパー'];
+ if(tabFamily!==family){tabFamily=family;$('list').value=localStorage.getItem('tab:'+family)||tabNames[0]}
+ if(!tabNames.includes($('list').value))$('list').value=tabNames[0];
+ drawTabs();
+}
+function drawTabs(){
+ $('tabs').replaceChildren();
+ for(const n of tabNames){const b=button(n,async()=>{$('list').value=n;localStorage.setItem('tab:'+family,n);drawTabs();render()});b.classList.toggle('active',n===$('list').value);$('tabs').append(b)}
+}
+async function changeTabs(names,oldName=null,newName=null){
+ const root=base(),uid=auth.currentUser.uid;
+ const affected=oldName?items.filter(x=>!x.tabMeta&&x.list===oldName):[];
+ if(affected.length>498)throw Error('商品が多すぎるため変更できません。');
+ const batch=writeBatch(db);
+ batch.set(doc(root,'items',metaId),{tabMeta:true,tabs:names,actor:uid,updated:serverTimestamp()});
+ for(const x of affected)batch.update(doc(root,'items',x.id),{list:newName,actor:uid,updated:serverTimestamp()});
+ await batch.commit();
+}
+$('options').onclick=()=>{const open=document.body.classList.toggle('settings');$('options').textContent=open?'✕':'⚙';window.scrollTo(0,0)};
+$('newtab').onclick=run(async()=>{const n=prompt('新しいタブ名')?.trim();if(!n)return;if(tabNames.includes(n))throw Error('同じ名前があります');if(n.length>40)throw Error('40文字以内にしてください');await changeTabs([...tabNames,n]);$('list').value=n;drawTabs();render()});
+$('renametab').onclick=run(async()=>{const old=$('list').value,n=prompt('新しい名前',old)?.trim();if(!n||n===old)return;if(tabNames.includes(n)||n.length>40)throw Error('別の40文字以内の名前にしてください');await changeTabs(tabNames.map(x=>x===old?n:x),old,n);$('list').value=n;drawTabs();render()});
+$('deltab').onclick=run(async()=>{const n=$('list').value;if(tabNames.length<=1)throw Error('最後のタブは削除できません');if(items.some(x=>!x.tabMeta&&x.list===n))throw Error('商品があるタブは削除できません。商品を削除してから操作してください。');if(confirm(n+' を削除しますか？'))await changeTabs(tabNames.filter(x=>x!==n))});
+for(const [id,delta] of [['lefttab',-1],['righttab',1]])$(id).onclick=run(async()=>{const a=[...tabNames],i=a.indexOf($('list').value),k=i+delta;if(k<0||k>=a.length)return;[a[i],a[k]]=[a[k],a[i]];await changeTabs(a)});
+for(const [id,delta] of [['minus',-1],['plus',1]])$(id).onclick=()=>{const q=$('qty'),m=q.value.match(/^(\d+)(.*)$/);q.value=Math.max(1,(m?Number(m[1]):0)+delta)+(m?m[2]:'個')};
