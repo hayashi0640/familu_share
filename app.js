@@ -28,7 +28,7 @@ const base=()=>doc(db,'families',family);
 const sub=(name)=>collection(base(),name);
 
 function hideItems(){
- document.body.classList.remove('connected','settings');$('options').hidden=true;
+ document.body.classList.remove('connected','settings');$('options').hidden=true;resetYT();
  itemStop?.();itemStop=null;items=[]
  $('shopping').hidden=true
  $('items').replaceChildren()
@@ -89,7 +89,7 @@ async function copy(value){
  try{await navigator.clipboard.writeText(value);status('コピーしました。家族だけに送ってください。')}
  catch{prompt('長押ししてコピーしてください',value)}
 }
-$('invite').onclick=run(()=>copy(new URL('./index.html?v=2.7#family='+family,location.href).href))
+$('invite').onclick=run(()=>copy(new URL('./index.html?v=2.8#family='+family,location.href).href))
 $('refresh').onclick=run(()=>enter(family))
 
 // One-time response for the host. The shared password and stored verifier stay out of the code.
@@ -267,12 +267,12 @@ function showItems(){
  itemStop=onSnapshot(sub('items'),{includeMetadataChanges:true},s=>{
   if(v!==generation||!itemStop)return
   if(s.metadata.fromCache&&$('shopping').hidden)return
-  $('shopping').hidden=false;document.body.classList.add('connected');$('options').hidden=false
+  $('shopping').hidden=false;document.body.classList.add('connected');$('options').hidden=false;$('bottomnav').hidden=false
   status(s.metadata.hasPendingWrites?'保存中…':s.metadata.fromCache?'通信の復帰待ちです。':'家族リストに接続しました。')
-  items=s.docs.map(d=>({...d.data(),id:d.id}));syncTabs();render();drawFavorites()
+  items=s.docs.map(d=>({...d.data(),id:d.id}));syncTabs();render();drawFavorites();drawYT()
  },e=>{if(v===generation){hideItems();err(e)}})
 }
-function render(){const box=$('items');box.replaceChildren();for(const x of items.filter(x=>!x.tabMeta&&!x.favMeta&&x.list===$('list').value.trim()).sort(compareShopping)){const r=document.createElement('article'),c=document.createElement('input');r.classList.toggle('done',!!x.done);c.type='checkbox';c.checked=x.done;c.onchange=run(()=>updateDoc(doc(sub('items'),x.id),{done:c.checked,actor:auth.currentUser.uid,updated:serverTimestamp()}));const t=document.createElement('span');t.textContent=(x.icon?x.icon+' ':'')+x.title+' '+x.qty+' '+x.category+' '+x.note;if(x.done)t.style.textDecoration='line-through';const b=document.createElement('button');b.textContent='削除';b.onclick=run(async()=>{if(confirm('削除しますか？'))await deleteDoc(doc(sub('items'),x.id))});r.append(c,t,b);box.append(r)}}
+function render(){const box=$('items');box.replaceChildren();for(const x of items.filter(x=>!x.tabMeta&&!x.favMeta&&!x.ytMeta&&x.list===$('list').value.trim()).sort(compareShopping)){const r=document.createElement('article'),c=document.createElement('input');r.classList.toggle('done',!!x.done);c.type='checkbox';c.checked=x.done;c.onchange=run(()=>updateDoc(doc(sub('items'),x.id),{done:c.checked,actor:auth.currentUser.uid,updated:serverTimestamp()}));const t=document.createElement('span');t.textContent=(x.icon?x.icon+' ':'')+x.title+' '+x.qty+' '+x.category+' '+x.note;if(x.done)t.style.textDecoration='line-through';const b=document.createElement('button');b.textContent='削除';b.onclick=run(async()=>{if(confirm('削除しますか？'))await deleteDoc(doc(sub('items'),x.id))});r.append(c,t,b);box.append(r)}}
 $('list').oninput=render;
 $('add').onclick=run(async()=>{const title=$('item').value.trim();if(!title)return;await addDoc(sub('items'),{title,qty:$('qty').value,category:$('category').value,note:$('note').value,list:$('list').value.trim(),done:false,actor:auth.currentUser.uid,updated:serverTimestamp()});$('item').value='';$('note').value=''});
 
@@ -312,7 +312,7 @@ let tabNames=[],tabFamily='';
 function syncTabs(){
  const meta=items.find(x=>x.id===metaId&&x.tabMeta===true);
  const names=meta&&Array.isArray(meta.tabs)?meta.tabs:['スーパー','Amazonセール'];
- tabNames=[...new Set([...names,...items.filter(x=>!x.tabMeta&&!x.favMeta).map(x=>x.list)].filter(x=>typeof x==='string'&&x.trim()))];
+ tabNames=[...new Set([...names,...items.filter(x=>!x.tabMeta&&!x.favMeta&&!x.ytMeta).map(x=>x.list)].filter(x=>typeof x==='string'&&x.trim()))];
  if(!tabNames.length)tabNames=['スーパー'];
  if(tabFamily!==family){tabFamily=family;$('list').value=localStorage.getItem('tab:'+family)||tabNames[0]}
  if(!tabNames.includes($('list').value))$('list').value=tabNames[0];
@@ -324,7 +324,7 @@ function drawTabs(){
 }
 async function changeTabs(names,oldName=null,newName=null){
  const root=base(),uid=auth.currentUser.uid;
- const affected=oldName?items.filter(x=>!x.tabMeta&&!x.favMeta&&x.list===oldName):[];
+ const affected=oldName?items.filter(x=>!x.tabMeta&&!x.favMeta&&!x.ytMeta&&x.list===oldName):[];
  if(affected.length>498)throw Error('商品が多すぎるため変更できません。');
  const batch=writeBatch(db);
  batch.set(doc(root,'items',metaId),{tabMeta:true,tabs:names,actor:uid,updated:serverTimestamp()});
@@ -334,7 +334,7 @@ async function changeTabs(names,oldName=null,newName=null){
 $('options').onclick=()=>{const open=document.body.classList.toggle('settings');$('options').textContent=open?'✕':'⚙';window.scrollTo(0,0)};
 $('newtab').onclick=run(async()=>{const n=prompt('新しいタブ名')?.trim();if(!n)return;if(tabNames.includes(n))throw Error('同じ名前があります');if(n.length>40)throw Error('40文字以内にしてください');await changeTabs([...tabNames,n]);$('list').value=n;drawTabs();render()});
 $('renametab').onclick=run(async()=>{const old=$('list').value,n=prompt('新しい名前',old)?.trim();if(!n||n===old)return;if(tabNames.includes(n)||n.length>40)throw Error('別の40文字以内の名前にしてください');await changeTabs(tabNames.map(x=>x===old?n:x),old,n);$('list').value=n;drawTabs();render()});
-$('deltab').onclick=run(async()=>{const n=$('list').value;if(tabNames.length<=1)throw Error('最後のタブは削除できません');if(items.some(x=>!x.tabMeta&&!x.favMeta&&x.list===n))throw Error('商品があるタブは削除できません。商品を削除してから操作してください。');if(confirm(n+' を削除しますか？'))await changeTabs(tabNames.filter(x=>x!==n))});
+$('deltab').onclick=run(async()=>{const n=$('list').value;if(tabNames.length<=1)throw Error('最後のタブは削除できません');if(items.some(x=>!x.tabMeta&&!x.favMeta&&!x.ytMeta&&x.list===n))throw Error('商品があるタブは削除できません。商品を削除してから操作してください。');if(confirm(n+' を削除しますか？'))await changeTabs(tabNames.filter(x=>x!==n))});
 for(const [id,delta] of [['lefttab',-1],['righttab',1]])$(id).onclick=run(async()=>{const a=[...tabNames],i=a.indexOf($('list').value),k=i+delta;if(k<0||k>=a.length)return;[a[i],a[k]]=[a[k],a[i]];await changeTabs(a)});
 for(const [id,delta] of [['minus',-1],['plus',1]])$(id).onclick=()=>{const q=$('qty'),m=q.value.match(/^(\d+)(.*)$/);q.value=Math.max(1,(m?Number(m[1]):0)+delta)+(m?m[2]:'個')};
 
@@ -358,3 +358,18 @@ $('opentabs').onclick=()=>$('tabdialog').showModal();
 $('openfav').onclick=()=>{$('favtarget').textContent=$('list').value;drawFavorites();$('favorites').showModal()};
 for(const b of document.querySelectorAll('[data-close]'))b.onclick=()=>$(b.dataset.close).close();
 $('newfav').onclick=run(async()=>{const title=prompt('商品名')?.trim();if(!title)return;const icon=prompt('アイコン（例：🥛、🥚、🧻）','');if(icon===null)return;const qty=prompt('数量・単位','1個');if(qty===null)return;const category=prompt('分類','食品');if(category===null)return;const note=prompt('メモ','');if(note===null)return;await editFavorites(a=>[...a,{id:crypto.randomUUID(),title:title.slice(0,100),icon:icon.slice(0,16),qty:qty.slice(0,60),category:category.slice(0,40),note:note.slice(0,200)}])});
+
+const ytId='__family_share_youtube_v28';
+let ytPath='',ytUnlocked=new Map(),ytFamily='';
+function resetYT(){ytPath='';ytUnlocked.clear();document.body.classList.remove('yt');$('ytpage').hidden=true;$('bottomnav').hidden=true;$('ytplayer').replaceChildren()}
+function ytNodes(){const d=items.find(x=>x.id===ytId&&x.ytMeta);return Array.isArray(d?.nodes)?d.nodes:[]}
+async function ytEdit(fn){const ref=doc(base(),'items',ytId),uid=auth.currentUser.uid;await runTransaction(db,async tx=>{const snap=await tx.get(ref);const a=fn(snap.data()?.nodes||[]);if(a.length>300)throw Error('登録は300件までです');tx.set(ref,{ytMeta:true,nodes:a,actor:uid,updated:serverTimestamp()})})}
+async function ytHash(pass,salt){const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(pass),'PBKDF2',false,['deriveBits']);const bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt:new TextEncoder().encode(salt),iterations:150000,hash:'SHA-256'},key,256);return Array.from(new Uint8Array(bits),b=>b.toString(16).padStart(2,'0')).join('')}
+async function ytOpen(x){if(x.lock&&ytUnlocked.get(x.id)!==x.lock){const p=prompt('親専用フォルダのパスワード');if(p===null)return;if(await ytHash(p,x.id)!==x.lock)throw Error('パスワードが違います');ytUnlocked.set(x.id,x.lock)}ytPath=x.id;$('ytplayer').replaceChildren();drawYT()}
+function drawYT(){if(ytFamily!==family){ytFamily=family;ytPath='';ytUnlocked.clear();$('ytplayer').replaceChildren()}const a=ytNodes();let cur=a.find(x=>x.id===ytPath);let check=cur;while(check){if(check.lock&&ytUnlocked.get(check.id)!==check.lock){ytPath='';cur=null;$('ytplayer').replaceChildren();break}check=a.find(x=>x.id===check.parent)}if(!cur)ytPath='';$('ytcrumb').textContent=cur?cur.title:'すべてのフォルダ';$('ytback').disabled=!cur;const box=$('ytrows');box.replaceChildren();for(const x of a.filter(x=>x.parent===ytPath)){const row=document.createElement('article'),t=document.createElement('span');t.textContent=(x.type==='folder'?(x.lock?'🔒 ':'📁 '):x.type==='video'?'▶ ':'📺 ')+x.title;row.append(t,button(x.type==='folder'?'開く':x.type==='video'?'再生':'チャンネル',async()=>{if(x.type==='folder')return ytOpen(x);if(x.type==='video'){const frame=document.createElement('iframe');frame.src='https://www.youtube-nocookie.com/embed/'+x.video;frame.allow='autoplay; encrypted-media; picture-in-picture; fullscreen';frame.allowFullscreen=true;frame.title=x.title;$('ytplayer').replaceChildren(frame);frame.scrollIntoView({behavior:'smooth'});return}if(confirm('チャンネル一覧はYouTubeのサイトで開きます。続けますか？'))window.open(x.url,'_blank','noopener,noreferrer')}),button('編集',async()=>{if(x.lock&&ytUnlocked.get(x.id)!==x.lock){const p=prompt('現在のパスワード');if(p===null||await ytHash(p,x.id)!==x.lock)throw Error('パスワードが違います')}const title=prompt('名前',x.title)?.trim();if(!title)return;let lock=x.lock||'';if(x.type==='folder'){const p=prompt('新しいパスワード（空欄でロック解除、キャンセルで変更なし）');if(p!==null){if(p&&p.length<4)throw Error('4文字以上にしてください');lock=p?await ytHash(p,x.id):''}}await ytEdit(a=>a.map(y=>y.id===x.id?{...y,title:title.slice(0,100),lock}:y));ytUnlocked.delete(x.id)}),button('削除',async()=>{if(x.lock&&ytUnlocked.get(x.id)!==x.lock){const p=prompt('パスワード');if(p===null||await ytHash(p,x.id)!==x.lock)throw Error('パスワードが違います')}if(!confirm('削除しますか？'))return;await ytEdit(a=>{if(a.some(y=>y.parent===x.id))throw Error('中身があるフォルダは削除できません');return a.filter(y=>y.id!==x.id)})}));box.append(row)}}
+$('navshop').onclick=()=>{document.body.classList.remove('yt','settings');$('ytpage').hidden=true;$('ytplayer').replaceChildren();ytUnlocked.clear();ytPath='';$('options').textContent='⚙'};
+$('navyt').onclick=()=>{document.body.classList.remove('settings');document.body.classList.add('yt');$('ytpage').hidden=false;$('options').textContent='⚙';drawYT()};
+$('ytback').onclick=()=>{const cur=ytNodes().find(x=>x.id===ytPath);ytPath=cur?.parent||'';$('ytplayer').replaceChildren();drawYT()};
+$('ytfolder').onclick=run(async()=>{const title=prompt('フォルダ名')?.trim();if(!title)return;const id=crypto.randomUUID(),p=prompt('親専用パスワード（通常フォルダは空欄）','');if(p===null)return;if(p&&p.length<4)throw Error('4文字以上にしてください');const lock=p?await ytHash(p,id):'';await ytEdit(a=>[...a,{id,parent:ytPath,type:'folder',title:title.slice(0,100),lock}])});
+$('ytadd').onclick=run(async()=>{const raw=prompt('YouTube動画またはチャンネルのURL');if(!raw)return;const u=new URL(raw);if(u.protocol!=='https:'||!['youtube.com','www.youtube.com','m.youtube.com','youtu.be'].includes(u.hostname))throw Error('YouTubeのURLを入力してください');const video=u.hostname==='youtu.be'?u.pathname.split('/')[1]:u.searchParams.get('v')||(/^\/(shorts|live|embed)\//.test(u.pathname)?u.pathname.split('/')[2]:'');const isVideo=/^[A-Za-z0-9_-]{11}$/.test(video||'');if(!isVideo&&!/^\/(channel\/|@|c\/|user\/)/.test(u.pathname))throw Error('動画またはチャンネルURLを入力してください');const title=prompt('登録名')?.trim();if(!title)return;await ytEdit(a=>[...a,{id:crypto.randomUUID(),parent:ytPath,type:isVideo?'video':'channel',title:title.slice(0,100),video:isVideo?video:'',url:u.href}])});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){ytUnlocked.clear();ytPath='';$('ytplayer').replaceChildren();drawYT()}});
