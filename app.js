@@ -89,7 +89,7 @@ async function copy(value){
  try{await navigator.clipboard.writeText(value);status('コピーしました。家族だけに送ってください。')}
  catch{prompt('長押ししてコピーしてください',value)}
 }
-$('invite').onclick=run(()=>copy(new URL('./index.html?v=2.5#family='+family,location.href).href))
+$('invite').onclick=run(()=>copy(new URL('./index.html?v=2.6#family='+family,location.href).href))
 $('refresh').onclick=run(()=>enter(family))
 
 // One-time response for the host. The shared password and stored verifier stay out of the code.
@@ -347,6 +347,6 @@ async function editFavorites(fn){
 function drawFavorites(){
  const box=$('favrows');box.replaceChildren();const a=favorites();
  if(!a.length)box.textContent='お気に入りはまだありません。';
- for(const x of a){const row=document.createElement('article'),t=document.createElement('span');t.textContent=x.title+' '+x.qty;row.append(t,button('追加',async()=>{await addDoc(sub('items'),{title:x.title,qty:x.qty,category:x.category,note:x.note,list:$('list').value,done:false,actor:auth.currentUser.uid,updated:serverTimestamp()});status('買い物リストに追加しました。')}),button('編集',async()=>{const title=prompt('商品名',x.title)?.trim();if(!title)return;const qty=prompt('数量・単位',x.qty);if(qty===null)return;const category=prompt('分類',x.category);if(category===null)return;const note=prompt('メモ',x.note);if(note===null)return;await editFavorites(a=>a.map(y=>y.id===x.id?{...y,title:title.slice(0,100),qty:qty.slice(0,60),category:category.slice(0,40),note:note.slice(0,200)}:y))}),...[-1,1].map(delta=>button(delta<0?'↑':'↓',()=>editFavorites(a=>{const b=[...a],i=b.findIndex(y=>y.id===x.id),k=i+delta;if(i>=0&&k>=0&&k<b.length)[b[i],b[k]]=[b[k],b[i]];return b}))),button('削除',async()=>{if(confirm(x.title+' をお気に入りから削除しますか？'))await editFavorites(a=>a.filter(y=>y.id!==x.id))}));box.append(row)}
+ for(const x of a){const row=document.createElement('article'),t=document.createElement('span');t.textContent=x.title+' '+x.qty;t.title=t.textContent;row.append(t,button('追加',async()=>{await addDoc(sub('items'),{title:x.title,qty:x.qty,category:x.category,note:x.note,list:$('list').value,done:false,actor:auth.currentUser.uid,updated:serverTimestamp()});status('買い物リストに追加しました。')}),button('編集',async()=>{const title=prompt('商品名',x.title)?.trim();if(!title)return;const qty=prompt('数量・単位',x.qty);if(qty===null)return;const category=prompt('分類',x.category);if(category===null)return;const note=prompt('メモ',x.note);if(note===null)return;await editFavorites(a=>a.map(y=>y.id===x.id?{...y,title:title.slice(0,100),qty:qty.slice(0,60),category:category.slice(0,40),note:note.slice(0,200)}:y))}),...[-1,1].map(delta=>button(delta<0?'↑':'↓',()=>editFavorites(a=>{const b=[...a],i=b.findIndex(y=>y.id===x.id),k=i+delta;if(i>=0&&k>=0&&k<b.length)[b[i],b[k]]=[b[k],b[i]];return b}))),button('削除',async()=>{if(confirm(x.title+' をお気に入りから削除しますか？'))await editFavorites(a=>a.filter(y=>y.id!==x.id))}));box.append(row)}
 }
 $('savefav').onclick=run(async()=>{const title=$('item').value.trim();if(!title)throw Error('商品名を入力してください。');const x={id:crypto.randomUUID(),title,qty:$('qty').value.slice(0,60),category:$('category').value,note:$('note').value};await editFavorites(a=>[...a,x]);status('お気に入りに登録しました。')});
