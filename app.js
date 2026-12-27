@@ -1,0 +1,23 @@
+import {app} from './firebase-config.js';
+import {getAuth,onAuthStateChanged,createUserWithEmailAndPassword,signInWithEmailAndPassword,signOut} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
+import {getFirestore,doc,collection,setDoc,getDoc,onSnapshot,addDoc,updateDoc,deleteDoc,serverTimestamp} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
+const auth=getAuth(app),db=getFirestore(app),$=id=>document.getElementById(id);
+let family='',stop=[],items=[];
+const err=e=>{$('status').textContent=e.message||String(e)};
+const run=fn=>async()=>{try{await fn()}catch(e){err(e)}};
+const hash=async(s)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)))).map(x=>x.toString(16).padStart(2,'0')).join('');
+const base=()=>doc(db,'families',family);
+const sub=(name)=>collection(base(),name);
+const clear=()=>{stop.forEach(f=>f());stop=[]};
+$('register').onclick=run(()=>createUserWithEmailAndPassword(auth,$('email').value,$('accountpass').value));
+$('login').onclick=run(()=>signInWithEmailAndPassword(auth,$('email').value,$('accountpass').value));
+$('logout').onclick=run(()=>signOut(auth));
+$('host').onclick=run(async()=>{const p=$('shared').value;if(p.length<12)throw Error('共有パスワードは12文字以上');family=auth.currentUser.uid;await setDoc(base(),{proof:await hash(family+':'+p)});localStorage.setItem('family',family);await enter()});
+$('join').onclick=run(async()=>{family=$('family').value.trim();if(!family||family.includes('/'))throw Error('家族IDを確認してください');await setDoc(doc(sub('requests'),auth.currentUser.uid),{name:$('name').value.trim(),proof:await hash(family+':'+$('shared').value)});localStorage.setItem('family',family);await enter()});
+async function enter(){clear();$('shopping').hidden=true;$('admin').hidden=true;if(!family)return;const uid=auth.currentUser.uid;$('family').value=family;if(uid!==family){stop.push(onSnapshot(doc(sub('members'),uid),s=>{if(s.exists())showItems();else{$('shopping').hidden=true;$('status').textContent='ホストの承認待ちです';if(itemStop){itemStop();itemStop=null} $('items').replaceChildren()}},err));return}const f=await getDoc(base());if(!f.exists())return;$('admin').hidden=false;$('familyid').textContent=family;showItems();stop.push(onSnapshot(sub('requests'),s=>{const box=$('requests');box.replaceChildren();s.forEach(d=>{const data=d.data(),r=document.createElement('p');r.textContent=data.name+' ';const b=document.createElement('button');b.textContent=data.proof===f.data().proof?'承認':'パスワード不一致・拒否';b.onclick=run(async()=>{const latest=await getDoc(base());if(data.proof===latest.data().proof)await setDoc(doc(sub('members'),d.id),{name:data.name});await deleteDoc(d.ref)});r.append(b);box.append(r)})},err));stop.push(onSnapshot(sub('members'),s=>{$('members').replaceChildren();s.forEach(d=>{const b=document.createElement('button');b.textContent=d.data().name+' の登録解除';b.onclick=run(async()=>{if(confirm('登録解除しますか？'))await deleteDoc(d.ref)});$('members').append(b)})},err))}
+let itemStop=null;
+function showItems(){if(itemStop)itemStop();$('shopping').hidden=false;$('status').textContent='家族リストに接続';itemStop=onSnapshot(sub('items'),s=>{items=s.docs.map(d=>({id:d.id,...d.data()}));render()},err)}
+function render(){const box=$('items');box.replaceChildren();for(const x of items.filter(x=>x.list===$('list').value.trim()).sort((a,b)=>Number(a.done)-Number(b.done))){const r=document.createElement('article'),c=document.createElement('input');c.type='checkbox';c.checked=x.done;c.onchange=run(()=>updateDoc(doc(sub('items'),x.id),{done:c.checked,actor:auth.currentUser.uid,updated:serverTimestamp()}));const t=document.createElement('span');t.textContent=x.title+' '+x.qty+' '+x.category+' '+x.note;if(x.done)t.style.textDecoration='line-through';const b=document.createElement('button');b.textContent='削除';b.onclick=run(async()=>{if(confirm('削除しますか？'))await deleteDoc(doc(sub('items'),x.id))});r.append(c,t,b);box.append(r)}}
+$('list').oninput=render;
+$('add').onclick=run(async()=>{const title=$('item').value.trim();if(!title)return;await addDoc(sub('items'),{title,qty:$('qty').value,category:$('category').value,note:$('note').value,list:$('list').value.trim(),done:false,actor:auth.currentUser.uid,updated:serverTimestamp()});$('item').value='';$('note').value=''});
+onAuthStateChanged(auth,u=>{clear();if(itemStop){itemStop();itemStop=null}$('items').replaceChildren();$('account').hidden=!!u;$('setup').hidden=!u;$('shopping').hidden=true;$('admin').hidden=true;if(u){family=localStorage.getItem('family')||'';enter().catch(err)}else $('status').textContent='ログインしてください'});
