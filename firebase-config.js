@@ -1,0 +1,2 @@
+import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+export const app = initializeApp({apiKey:"AIzaSyDZWprmC-F8A5IYCx-mrlUu8b9uRucQWeU",authDomain:"family-share-634bb.firebaseapp.com",projectId:"family-share-634bb",storageBucket:"family-share-634bb.firebasestorage.app",messagingSenderId:"935549304884",appId:"1:935549304884:web:a6b14e6877bfc14039ca61"});
