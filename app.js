@@ -37,12 +37,13 @@ function clear(){
  stop.splice(0).forEach(fn=>fn())
  hideItems()
  $('admin').hidden=true
+ $('manual').hidden=false;$('manualOut').replaceChildren()
  $('join').hidden=false
  $('requests').replaceChildren()
  $('members').replaceChildren()
  $('receipt').textContent=''
  $('direct').replaceChildren()
- $('target').value=''
+ $('target').value='';$('code').value='';$('approval').replaceChildren()
 }
 const valid=id=>/^[A-Za-z0-9_-]{20,128}$/.test(id)
 const key=id=>'family:'+id
@@ -87,8 +88,77 @@ async function copy(value){
  try{await navigator.clipboard.writeText(value);status('コピーしました。家族だけに送ってください。')}
  catch{prompt('長押ししてコピーしてください',value)}
 }
-$('invite').onclick=run(()=>copy(new URL('./index.html?v=2.2#family='+family,location.href).href))
+$('invite').onclick=run(()=>copy(new URL('./index.html?v=2.3#family='+family,location.href).href))
 $('refresh').onclick=run(()=>enter(family))
+
+// One-time response for the host. The shared password and stored verifier stay out of the code.
+const enc=new TextEncoder()
+const pack=bytes=>btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'')
+const unpack=s=>Uint8Array.from(atob(s.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0))
+const signingKey=proof=>crypto.subtle.importKey('raw',enc.encode(proof),{name:'HMAC',hash:'SHA-256'},false,['sign','verify'])
+async function makeCode(id,uid,name,proof){
+ const body=pack(enc.encode(JSON.stringify([id,uid,name,Date.now(),pack(crypto.getRandomValues(new Uint8Array(16)))])))
+ const sig=await crypto.subtle.sign('HMAC',await signingKey(proof),enc.encode('FS23.'+body))
+ return 'FS23.'+body+'.'+pack(new Uint8Array(sig))
+}
+$('manual').onclick=run(async()=>{
+ const id=$('family').value.trim(),uid=auth.currentUser.uid,v=generation
+ const name=$('name').value.trim(),p=$('shared').value
+ if(!valid(id)||id===uid)throw Error('ホストの招待リンクから開いてください。')
+ if(!name||p.length<12)throw Error('名前と12文字以上の共有パスワードを入力してください。')
+ const code=await makeCode(id,uid,name,await hash(id+':'+p))
+ if(v!==generation)return
+ localStorage.setItem(key(uid),id)
+ enter(id)
+ $('manualOut').replaceChildren(button('作成した承認コードをコピー',()=>copy(code)),' 15分以内にホストに送ってください。承認後、自動で買い物リストが開きます。')
+})
+function parseCode(input){
+ try{
+  const code=input.replace(/\s/g,'')
+  if(!/^FS23\.[\w-]{1,1000}\.[\w-]{43}$/.test(code))throw Error()
+  const [,body,sig]=code.split('.')
+  const [id,uid,name,time,nonce]=JSON.parse(new TextDecoder().decode(unpack(body)))
+  if(!valid(id)||!valid(uid)||id===uid||typeof name!=='string'||!name.trim()||name.length>40||!Number.isSafeInteger(time)||!/^[-\w]{22}$/.test(nonce))throw Error()
+  return {id,uid,name,time,nonce,body,sig}
+ }catch{throw Error('家族側の「承認コードをコピー」で取得した全文を貼り付けてください。')}
+}
+async function checkCode(c,host){
+ if(!host.exists()||c.id!==auth.currentUser.uid)throw Error('申請先の家族IDが違います。この画面の招待リンクを家族に送ってください。')
+ if(Date.now()-c.time>900000||c.time>Date.now()+120000)throw Error('有効期限切れです。家族側で新しいコードを作成してください。')
+ const data=host.data()
+ if(data.usedCodes?.[c.nonce])throw Error('このコードはすでに使用済みです。')
+ const ok=await crypto.subtle.verify('HMAC',await signingKey(data.proof),unpack(c.sig),enc.encode('FS23.'+c.body))
+ if(!ok)throw Error('共有パスワードが違うか、コードが破損しています。')
+}
+$('verify').onclick=run(async()=>{
+ const out=$('approval'),root=base(),v=generation
+ out.textContent='確認中…'
+ try{
+  const c=parseCode($('code').value)
+  await checkCode(c,await getDocFromServer(root))
+  if(v!==generation)return
+  const member=doc(root,'members',c.uid),req=doc(root,'requests',c.uid)
+  out.replaceChildren(c.name+' さん（番号末尾 '+c.uid.slice(-5)+'）本人から届いたコードだけ承認してください。',button('この家族を承認',async()=>{
+   if(v!==generation||!confirm(c.name+' さんと買い物リストを共有しますか？'))return
+   try{
+    await runTransaction(db,async tx=>{
+     const host=await tx.get(root)
+     await checkCode(c,host)
+     const existing=await tx.get(member),pending=await tx.get(req)
+     if(existing.exists())throw Error('すでに登録されています。')
+     const used=Object.fromEntries(Object.entries(host.data().usedCodes||{}).filter(([,t])=>t>Date.now()-1800000))
+     used[c.nonce]=Date.now()
+     tx.update(root,{usedCodes:used})
+     tx.set(member,{name:c.name})
+     if(pending.exists())tx.delete(req)
+    })
+    if(v===generation){out.textContent='承認しました。家族側で買い物リストが開きます。';$('code').value=''}
+   }catch(e){out.textContent=message(e)}
+  }))
+ }catch(e){if(v===generation)out.textContent=message(e)}
+})
+$('code').oninput=()=>$('approval').replaceChildren()
+
 function requestRow(d,proof){
  const data=d.data(),row=document.createElement('p'),root=base()
  const ok=!!proof&&data.proof===proof
@@ -114,14 +184,14 @@ function requestRow(d,proof){
  return row
 }
 function hostView(id){
- $('admin').hidden=false;$('familyid').textContent=id;$('join').hidden=true
+ $('admin').hidden=false;$('familyid').textContent=id;$('manual').hidden=true;$('manualOut').replaceChildren();$('join').hidden=true
  const box=$('requests'),members=$('members')
  box.textContent=members.textContent='サーバーに確認中…'
  let proof,requests,started=false
  function draw(){
   if(!requests||!proof)return
   box.replaceChildren()
-  if(requests.empty)box.textContent='参加申請は0件です。招待リンクから申請するか、申請番号で確認できます。'
+  if(requests.empty)box.textContent='参加申請は0件です。家族から届いた承認コードでも登録できます。'
   requests.forEach(d=>box.append(requestRow(d,proof)))
  }
  watch(base(),s=>{
@@ -160,17 +230,20 @@ function enter(id){
  let member,request,active=false
  function update(){
   if(member){
-   if(!active){active=true;$('receipt').replaceChildren();$('join').hidden=true;showItems()}
+   if(!active){active=true;$('receipt').replaceChildren();$('manual').hidden=true;$('manualOut').replaceChildren();$('join').hidden=true;showItems()}
    return
   }
-  if(active){active=false;hideItems();$('join').hidden=false}
+  if(active){active=false;hideItems();$('manual').hidden=false;$('join').hidden=false}
   const box=$('receipt');box.replaceChildren()
   if(member===undefined||request===undefined){status('登録状況をサーバーに確認中…');return}
   if(request){
    status('申請の保存を確認しました。ホストの承認待ちです。')
-   box.append('申請先 '+id+' ',button('申請番号をコピー',()=>copy(uid)))
+   box.append('申請先 '+id+' ',button('承認コードをコピー',async()=>{
+    const code=await makeCode(id,uid,request.name,request.proof)
+    await copy(code)
+   }),' コードは15分間有効です。ホストだけに送ってください。',button('申請番号をコピー',()=>copy(uid)))
    if(!$('name').value)$('name').value=request.name
-  }else status('現在、参加申請はありません。招待リンクから申請できます。')
+  }else status($('manualOut').childElementCount?'コードによる承認待ちです。':'現在、参加申請はありません。招待リンクから申請できます。')
  }
  function fail(e){clear();err(e)}
  watch(doc(sub('members'),uid),s=>{
@@ -211,7 +284,9 @@ async function restore(u){
  if(!u){status('ログインしてください');return}
  const invite=new URLSearchParams(location.hash.slice(1)).get('family')
  if(valid(invite)&&invite!==u.uid){
+  history.replaceState(null,'',location.pathname+location.search)
   $('family').value=invite
+  if(localStorage.getItem(key(u.uid))===invite){enter(invite);return}
   status('招待先の家族IDを入力しました。名前と共有パスワードを入力してください。')
   return
  }
