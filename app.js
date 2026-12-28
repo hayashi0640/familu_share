@@ -4,7 +4,7 @@ import {getFirestore,doc,collection,setDoc,getDocFromServer,runTransaction,onSna
 const auth=getAuth(app),db=getFirestore(app),$=id=>document.getElementById(id);
 let family='',stop=[],items=[];
 
-let generation=0, itemStop=null
+let generation=0, itemStop=null;let extraPage='shop',memoFilter='',memoEditing=null;
 const status=t=>{$('status').textContent=t;$('status').hidden=t==='家族リストに接続しました。'||t==='保存中…';$('loading').hidden=!/中…$|確認しています…$/.test(t)||document.body.classList.contains('connected');if(/しました。$/.test(t)&&!$('status').hidden)toast(t)}
 function message(e){
  return ({
@@ -27,7 +27,7 @@ const hash=async(s)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-2
 const base=()=>doc(db,'families',family);
 const sub=(name)=>collection(base(),name);
 
-function hideItems(){
+function hideItems(){extraPage='shop';for(const id of ['memopage','moneypage','parentrole'])$(id).hidden=true;for(const id of ['memoform','moneyform','moneyhistorydialog'])$(id).close();
  document.body.classList.remove('connected','settings');$('options').hidden=true;resetYT();purge();delete $('tabs').dataset.names;$('options').innerHTML=svg('gear');$('options').setAttribute('aria-label','オプション');$('navshop').setAttribute('aria-pressed','true');$('navyt').setAttribute('aria-pressed','false');
  itemStop?.();itemStop=null;items=[]
  $('shopping').hidden=true
@@ -89,7 +89,7 @@ async function copy(value){
  try{await navigator.clipboard.writeText(value);status('コピーしました。家族だけに送ってください。')}
  catch{await ask('長押ししてコピーしてください',value)}
 }
-$('invite').onclick=run(()=>copy(new URL('./index.html?v=2.20#family='+family,location.href).href))
+$('invite').onclick=run(()=>copy(new URL('./index.html?v=2.21#family='+family,location.href).href))
 $('refresh').onclick=run(()=>enter(family))
 
 // One-time response for the host. The shared password and stored verifier stay out of the code.
@@ -269,7 +269,7 @@ function showItems(){
   if(s.metadata.fromCache&&!document.body.classList.contains('connected'))return
   $('shopping').hidden=document.body.classList.contains('yt');document.body.classList.add('connected');$('options').hidden=false;$('bottomnav').hidden=false
   status(s.metadata.hasPendingWrites?'保存中…':s.metadata.fromCache?'通信の復帰待ちです。':'家族リストに接続しました。');if(pending&&fresh(s))toast('保存しました');pending=s.metadata.hasPendingWrites
-  items=s.docs.map(d=>({...d.data(),id:d.id}));syncTabs();render();drawFavorites();drawYT()
+  items=s.docs.map(d=>({...d.data(),id:d.id}));syncTabs();render();drawFavorites();drawYT();drawFamilyExtras();showExtraScreen()
  },e=>{if(v===generation){hideItems();err(e)}})
 }
 const paths={
@@ -614,18 +614,42 @@ $('reduce').checked=localStorage.fsReduce==='true'
 $('reduce').onchange=()=>document.documentElement.classList.toggle('reduce',(localStorage.fsReduce=String($('reduce').checked))==='true')
 $('reduce').onchange();themeMedia.addEventListener('change',applyTheme);applyTheme()
 const positions={}
-function screen(){return document.body.classList.contains('settings')?'settings':document.body.classList.contains('yt')?'yt':'shop'}
+function screen(){return document.body.classList.contains('settings')?'settings':extraPage}
 function move(to){
  const from=screen();if(from===to)return
  positions[from]=window.scrollY
- const settings=to==='settings',yt=settings?from==='yt':to==='yt'
+ const settings=to==='settings';if(!settings)extraPage=to;const yt=extraPage==='yt'
  document.body.classList.toggle('settings',settings);document.body.classList.toggle('yt',yt)
  $('shopping').hidden=yt;$('ytpage').hidden=!yt;$('ytsettings').hidden=!settings
  $('options').innerHTML=svg(settings?'close':'gear');$('options').setAttribute('aria-label',settings?'閉じる':'オプション')
  $('navshop').setAttribute('aria-pressed',to==='shop');$('navyt').setAttribute('aria-pressed',to==='yt')
- align();window.scrollTo(0,positions[to]||0)
+ showExtraScreen();align();window.scrollTo(0,positions[to]||0)
 }
-$('options').onclick=()=>move(screen()==='settings'?(document.body.classList.contains('yt')?'yt':'shop'):'settings')
+$('options').onclick=()=>move(screen()==='settings'?extraPage:'settings')
 $('navshop').onclick=()=>move('shop');$('navyt').onclick=()=>move('yt')
 
 
+
+const roleNames={papa:'パパ',mama:'ママ',child:'子供'},cats={child:'子供',event:'イベント',parent:'親'};
+const roleKey=()=> 'parentRole:'+family+':'+auth.currentUser?.uid;
+const role=()=>localStorage.getItem(roleKey())||'';
+function requireRole(){if(!['papa','mama'].includes(role()))throw Error('画面上部でパパ・ママを選択してください。');return role()}
+$('parentrole').onchange=()=>{localStorage.setItem(roleKey(),$('parentrole').value);drawFamilyExtras()};
+function showExtraScreen(){const connected=document.body.classList.contains('connected'),settings=screen()==='settings';$('parentrole').hidden=!connected;$('parentrole').value=role();for(const [page,id] of Object.entries({shop:'shopping',yt:'ytpage',memo:'memopage',money:'moneypage'})){$(id).hidden=!connected||settings||extraPage!==page;$('nav'+page).setAttribute('aria-pressed',String(!settings&&extraPage===page))}}
+$('navmemo').onclick=()=>move('memo');$('navmoney').onclick=()=>move('money');
+const ms=t=>t?.toMillis?.()||0;
+const date=t=>t?.toDate?.().toLocaleString('ja-JP',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})||'保存中';
+const yen=n=>'¥'+Number(n).toLocaleString('ja-JP');
+function drawFamilyExtras(){if(!auth.currentUser||!family)return;drawMemos();drawMoney()}
+function drawMemos(){const all=items.filter(x=>x.memoRecord===true).sort((a,b)=>ms(b.updated_at)-ms(a.updated_at)),newIds=new Set(all.slice(0,3).map(x=>x.id)),tabs=$('memotabs'),box=$('memorows');tabs.replaceChildren();for(const [k,n] of Object.entries({'':'すべて',...cats})){const b=button(n,()=>{memoFilter=k;drawMemos()});b.setAttribute('aria-pressed',String(k===memoFilter));tabs.append(b)}box.replaceChildren();for(const x of all.filter(x=>!memoFilter||x.category===memoFilter).sort((a,b)=>Number(b.is_important)-Number(a.is_important)||ms(b.updated_at)-ms(a.updated_at))){const card=el('div','panel memocard'),line=el('div','line'),body=el('div','memotext');line.append(el('small','',cats[x.category]||''));if(newIds.has(x.id))line.append(el('small','newmemo','New'));line.append(button(x.is_important?'★':'☆',()=>updateDoc(doc(sub('items'),x.id),{is_important:!x.is_important,actor:auth.currentUser.uid,updated_by:role()||auth.currentUser.uid,updated_at:serverTimestamp()})));for(const p of x.body.split(/(https?:\/\/[^\s]+)/g)){if(/^https?:\/\//.test(p)){const a=el('a','',p);a.href=p;a.target='_blank';a.rel='noopener noreferrer';body.append(a)}else body.append(document.createTextNode(p))}body.onclick=e=>{if(!e.target.closest('a'))openMemo(x)};card.append(line,body,el('small','',date(x.updated_at)),button('編集',()=>openMemo(x)),button('削除',async()=>{if(await agree('メモを削除しますか？'))await deleteDoc(doc(sub('items'),x.id))}));box.append(card)}}
+function openMemo(x){memoEditing=x?.id||null;$('memobody').value=x?.body||'';$('memocat').value=x?.category||memoFilter||'child';$('memoform').showModal()}
+$('memoadd').onclick=()=>openMemo();
+$('memoeditform').onsubmit=async e=>{e.preventDefault();try{const body=$('memobody').value.trim();if(!body)return;const d={memoRecord:true,body,category:$('memocat').value,updated_by:role()||auth.currentUser.uid,updated_at:serverTimestamp(),actor:auth.currentUser.uid};if(memoEditing)await updateDoc(doc(sub('items'),memoEditing),d);else await addDoc(sub('items'),{...d,is_important:false});$('memoform').close()}catch(e){err(e)}};
+function moneyRecords(){return items.filter(x=>x.moneyRecord===true)}
+function drawMoney(){const all=moneyRecords(),active=all.filter(x=>x.status!=='approved').sort((a,b)=>ms(a.created_at)-ms(b.created_at)),sum=$('moneysummary'),box=$('moneyrows');let net=0,papa=0,mama=0;for(const x of active){if(x.to_user==='child'){if(x.from_user==='papa')papa+=x.amount;else mama+=x.amount}else net+=(x.from_user==='papa'?1:-1)*x.amount}sum.replaceChildren(el('small','','親同士の差し引き（承認前）'),el('h2','',net===0?'精算済み':(net>0?'パパ → ママ':'ママ → パパ')+' '+yen(Math.abs(net))),el('small','','子供口座への未精算合計'),el('h2','',yen(papa+mama)),el('small','','パパ '+yen(papa)+' / ママ '+yen(mama)));box.replaceChildren();for(const x of active){const row=el('div','moneygrid moneyrow'),from=x.from_user==='papa'?1:2,to=x.to_user==='papa'?1:x.to_user==='mama'?2:3,card=el('div','moneycard '+x.from_user);card.style.gridColumn=String(from);card.style.gridRow='1';card.append(el('strong','',yen(x.amount)),el('small','',x.memo||''),el('small','',date(x.created_at)),el('small','',x.status==='paid'?'承認待ち '+date(x.paid_at):'未払い'));const arrow=el('div','moneyarrow',from<to?'→':'←');arrow.style.gridColumn=Math.min(from,to)+' / '+(Math.max(from,to)+1);arrow.style.gridRow='1';row.append(arrow,card);const dest=el('div','moneydest',roleNames[x.to_user]);dest.style.gridColumn=String(to);dest.style.gridRow='1';row.append(dest);const approver=x.to_user==='child'?(x.from_user==='papa'?'mama':'papa'):x.to_user;if(x.status==='unpaid'&&role()===x.from_user)card.append(button('支払い済み',()=>transitionMoney(x,'paid')));if(x.status==='paid'&&role()===approver)card.append(button('承認',()=>transitionMoney(x,'approved')));box.append(row)}if(!active.length)box.append(el('p','empty','未精算の支払いはありません。'));const hist=$('moneyhistoryrows');hist.replaceChildren();for(const x of all.filter(x=>x.status==='approved').sort((a,b)=>ms(b.approved_at)-ms(a.approved_at))){const card=el('div','panel');card.append(el('strong','',roleNames[x.from_user]+' → '+roleNames[x.to_user]+' '+yen(x.amount)),el('p','',x.memo||''),el('p','','登録 '+date(x.created_at)+' / 支払 '+date(x.paid_at)+' / 承認 '+date(x.approved_at)));hist.append(card)}}
+async function transitionMoney(x,next){const who=requireRole(),v=generation;if(!await agree(next==='paid'?'支払い済みにして問題ありませんか？':'承認して問題ありませんか？（完了すると履歴へ移動します）')||v!==generation)return;await runTransaction(db,async tx=>{const ref=doc(sub('items'),x.id),snap=await tx.get(ref),d=snap.data();if(!d?.moneyRecord)throw Error('記録がありません');const approver=d.to_user==='child'?(d.from_user==='papa'?'mama':'papa'):d.to_user;if(next==='paid'?(d.status!=='unpaid'||who!==d.from_user):(d.status!=='paid'||who!==approver))throw Error('操作できない状態です');tx.update(ref,{status:next,[next==='paid'?'paid_at':'approved_at']:serverTimestamp(),actor:auth.currentUser.uid})})}
+function moneyTargets(){const from=$('moneyfrom').value;$('moneyto').replaceChildren(...Object.entries(roleNames).filter(([k])=>k!==from).map(([k,n])=>{const o=el('option','',n);o.value=k;return o}))}
+$('moneyfrom').onchange=moneyTargets;$('moneyadd').onclick=run(async()=>{$('moneyfrom').value=requireRole();moneyTargets();$('moneyamount').value='';$('moneynote').value='';$('moneyform').showModal()});
+$('moneyeditform').onsubmit=async e=>{e.preventDefault();try{requireRole();const from=$('moneyfrom').value,to=$('moneyto').value,amount=Number($('moneyamount').value);if(from===to||!Number.isSafeInteger(amount)||amount<1||amount>999999999)throw Error('金額・支払先を確認してください');await addDoc(sub('items'),{moneyRecord:true,from_user:from,to_user:to,amount,memo:$('moneynote').value.trim(),status:'unpaid',created_at:serverTimestamp(),paid_at:null,approved_at:null,actor:auth.currentUser.uid});$('moneyform').close()}catch(e){err(e)}};
+$('moneyhistory').onclick=()=>{$('moneyhistorydialog').showModal()};
+$('cleardone').onclick=run(async()=>{const a=items.filter(x=>x.list===$('list').value&&x.done&&!x.tabMeta&&!x.favMeta&&!x.ytMeta);if(!a.length||!await agree('購入済み '+a.length+' 件を削除しますか？'))return;for(let i=0;i<a.length;i+=450){const batch=writeBatch(db);for(const x of a.slice(i,i+450))batch.delete(doc(sub('items'),x.id));await batch.commit()}});
