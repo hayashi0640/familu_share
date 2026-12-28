@@ -350,6 +350,7 @@ function render(){
  c.type='checkbox';c.checked=x.done;c.setAttribute('aria-label',x.title+' 購入済み')
  c.onchange=run(()=>updateDoc(doc(sub('items'),x.id),{done:c.checked,actor:auth.currentUser.uid,updated:serverTimestamp()}))
  t.append(el('strong','',x.title),el('small','',[x.qty,x.category,x.note].filter(Boolean).join(' · ')))
+ for(const target of [icon,t]){target.onclick=()=>openShopEdit(x);target.classList.add('shopeditable')}t.tabIndex=0;t.setAttribute('role','button');t.setAttribute('aria-label',x.title+' を編集');t.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openShopEdit(x)}};
  r.append(c,icon,t,button('削除',async()=>{if(await agree(x.title+' を削除しますか？'))await deleteDoc(doc(sub('items'),x.id))}))
  box.append(r)
  }
@@ -665,3 +666,9 @@ $('moneyhistory').onclick=()=>{$('moneyhistorydialog').showModal()};
 $('cleardone').onclick=run(async()=>{const a=items.filter(x=>x.list===$('list').value&&x.done&&!x.tabMeta&&!x.favMeta&&!x.ytMeta);if(!a.length||!await agree('購入済み '+a.length+' 件を削除しますか？'))return;for(let i=0;i<a.length;i+=450){const batch=writeBatch(db);for(const x of a.slice(i,i+450))batch.delete(doc(sub('items'),x.id));await batch.commit()}});
 
 $('moneydelete').onclick=run(async()=>{const x=moneyEditing,gen=generation;if(!x?.moneyRecord||x.status!=='unpaid')return;requireRole();if(!await agree('この支払い記録を削除しますか？')||gen!==generation)return;const ref=doc(sub('items'),x.id);await runTransaction(db,async tx=>{const d=(await tx.get(ref)).data();if(!d?.moneyRecord||d.status!=='unpaid')throw Error('未払いの記録のみ削除できます');tx.delete(ref)});$('moneyform').close();moneyEditing=null});
+
+let shopEditing=null;
+function openShopEdit(x){shopEditing={id:x.id,generation,uid:auth.currentUser.uid};$('shopeditname').value=x.title||'';$('shopeditqty').value=x.qty||'';$('shopeditcat').replaceChildren(...Array.from($('category').options,o=>o.cloneNode(true)));if(x.category&&!Array.from($('shopeditcat').options).some(o=>o.value===x.category)){const o=el('option','',x.category);o.value=x.category;$('shopeditcat').append(o)}$('shopeditcat').value=x.category||'食品';$('shopeditnote').value=x.note||'';$('shopedit').showModal()}
+for(const [id,d] of [['shopeditminus',-1],['shopeditplus',1]])$(id).onclick=()=>{const q=$('shopeditqty'),m=q.value.match(/^(\d+)(.*)$/);q.value=Math.max(1,(m?Number(m[1]):1)+d)+(m?m[2]:'個')};
+$('shopeditcancel').onclick=()=>$('shopedit').close();
+$('shopeditform').onsubmit=async e=>{e.preventDefault();const x=shopEditing,b=$('shopeditsave');if(b.disabled||!x)return;b.disabled=true;try{if(x.generation!==generation||x.uid!==auth.currentUser?.uid)throw Error('家族情報が変更されました');const title=$('shopeditname').value.trim();if(!title)throw Error('商品名を入力してください');const ref=doc(sub('items'),x.id),data={title,qty:$('shopeditqty').value.trim(),category:$('shopeditcat').value,note:$('shopeditnote').value,actor:x.uid,updated:serverTimestamp()};await runTransaction(db,async tx=>{const old=(await tx.get(ref)).data();if(!old||typeof old.list!=='string'||old.tabMeta||old.favMeta||old.ytMeta)throw Error('商品が見つかりません');tx.update(ref,data)});$('shopedit').close()}catch(e){err(e)}finally{b.disabled=false}};

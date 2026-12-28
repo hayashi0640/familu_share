@@ -178,3 +178,5 @@ header,main{padding-inline:10px}#ytqueue button{font-size:12px}#ytqueue button:n
 .moneyeditable{cursor:pointer}.moneyeditable:focus-visible{outline:2px solid var(--accent)}#moneyrecurringdialog .panel{margin:8px 0}#moneydaylabel[hidden]{display:none!important}
 
 #moneydelete{color:var(--danger);border:1px solid var(--danger)}#moneydelete[hidden]{display:none!important}
+
+#items .shopeditable{cursor:pointer}#items .shopeditable:focus-visible{outline:2px solid var(--accent)}#shopedit .line input{flex:1;min-width:0}#shopedit .line button{flex:none;min-width:44px}
